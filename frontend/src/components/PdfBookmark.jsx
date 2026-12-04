@@ -1,277 +1,176 @@
+
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:8080";
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function PdfBookmark({
-                         pdfList = [],
-                         onSuccess,
-                         onBackHome
-                     }) {
-
+    pdfList = [],
+    onSuccess,
+    onBackHome
+}) {
     const [selectedPdf, setSelectedPdf] = useState("");
     const [bookmarkTitle, setBookmarkTitle] =
         useState("Employee Information");
-
-    const [pageNumber, setPageNumber] =
-        useState(1);
-
+    const [pageNumber, setPageNumber] = useState(1);
     const [outputFileName, setOutputFileName] =
         useState("bookmarked-result.pdf");
 
-    const [loading, setLoading] =
-        useState(false);
-
-    const [message, setMessage] =
-        useState("");
-
-    const [error, setError] =
-        useState("");
-
+    const [loading, setLoading] = useState(false);
+    const [message, setMessage] = useState("");
+    const [error, setError] = useState("");
     const [resultFileName, setResultFileName] =
         useState("");
-
 
     // =====================================================
     // ADD BOOKMARK
     // =====================================================
 
     const handleAddBookmark = async () => {
-
         setMessage("");
         setError("");
         setResultFileName("");
 
-        // -------------------------------------------------
         // Validation
-        // -------------------------------------------------
-
         if (!selectedPdf) {
-            setError("Please select a PDF");
+            setError("Please select a PDF.");
             return;
         }
 
         if (!bookmarkTitle.trim()) {
-            setError("Please enter a bookmark title");
+            setError("Please enter a bookmark title.");
             return;
         }
 
-        if (!pageNumber || pageNumber < 1) {
-            setError("Page number must be at least 1");
+        if (!Number.isInteger(Number(pageNumber)) ||
+            Number(pageNumber) < 1) {
+            setError("Page number must be at least 1.");
             return;
         }
 
         if (!outputFileName.trim()) {
-            setError("Please enter an output file name");
+            setError("Please enter an output file name.");
             return;
+        }
+
+        let finalOutputFileName = outputFileName.trim();
+
+        if (!finalOutputFileName.toLowerCase().endsWith(".pdf")) {
+            finalOutputFileName += ".pdf";
         }
 
         setLoading(true);
 
         try {
+            // Create request parameters
+            const params = new URLSearchParams();
 
-            // -------------------------------------------------
-            // Make sure output has .pdf
-            // -------------------------------------------------
+            params.append("bookmarkTitle", bookmarkTitle.trim());
+            params.append("pageNumber", String(pageNumber));
+            params.append("outputFileName", finalOutputFileName);
 
-            let finalOutputFileName =
-                outputFileName.trim();
-
-            if (
-                !finalOutputFileName
-                    .toLowerCase()
-                    .endsWith(".pdf")
-            ) {
-                finalOutputFileName += ".pdf";
-            }
-
-
-            // -------------------------------------------------
-            // Create URL parameters
-            // -------------------------------------------------
-
-            const params =
-                new URLSearchParams();
-
-            params.append(
-                "bookmarkTitle",
-                bookmarkTitle.trim()
-            );
-
-            params.append(
-                "pageNumber",
-                pageNumber
-            );
-
-            params.append(
-                "outputFileName",
-                finalOutputFileName
-            );
-
-
-            // -------------------------------------------------
-            // API URL
-            // -------------------------------------------------
-
+            // Correct deployed API endpoint
             const url =
-                `${API_BASE_URL}/api/pdfs/bookmark/${selectedPdf}?${params.toString()}`;
+                `${API_BASE_URL}/api/pdfs/bookmarks/` +
+                `${encodeURIComponent(selectedPdf)}?${params.toString()}`;
 
-            console.log(
-                "Add Bookmark URL:",
-                url
-            );
+            console.log("Add Bookmark URL:", url);
 
+            // Send request with guest cookie
+            const response = await fetch(url, {
+                method: "POST",
+                credentials: "include"
+            });
 
-            // -------------------------------------------------
-            // Send request
-            // -------------------------------------------------
+            const responseText = await response.text();
 
-            const response =
-                await fetch(url, {
-                    method: "POST"
-                });
-
-
-            const text =
-                await response.text();
-
-            console.log(
-                "Bookmark response:",
-                text
-            );
-
-
-            // -------------------------------------------------
-            // Parse response
-            // -------------------------------------------------
+            console.log("Bookmark response:", responseText);
 
             let result = null;
 
             try {
-                result = JSON.parse(text);
+                result = JSON.parse(responseText);
             } catch {
                 result = null;
             }
 
-
-            // -------------------------------------------------
-            // Handle error
-            // -------------------------------------------------
-
             if (!response.ok) {
-
                 throw new Error(
                     result?.message ||
                     result?.error ||
-                    text ||
-                    "Failed to add bookmark"
+                    responseText ||
+                    `Failed to add bookmark (${response.status}).`
                 );
             }
 
-
-            // -------------------------------------------------
-            // Success
-            // -------------------------------------------------
-
+            // Get generated filename
             const generatedFileName =
-                result?.fileName ||
-                finalOutputFileName;
+                result?.fileName || finalOutputFileName;
 
-
-            setResultFileName(
-                generatedFileName
-            );
-
+            setResultFileName(generatedFileName);
 
             setMessage(
                 result?.message ||
                 "Bookmark added successfully!"
             );
 
-
             console.log(
                 "Generated bookmarked PDF:",
                 generatedFileName
             );
-
 
             if (onSuccess) {
                 onSuccess();
             }
 
         } catch (err) {
-
-            console.error(
-                "Bookmark error:",
-                err
-            );
-
+            console.error("Bookmark error:", err);
 
             setError(
-                err.message ||
-                "Failed to add bookmark"
+                err.message || "Failed to add bookmark."
             );
 
         } finally {
-
             setLoading(false);
         }
     };
 
-
     // =====================================================
-    // DOWNLOAD
+    // DOWNLOAD BOOKMARKED PDF
     // =====================================================
 
     const handleDownload = () => {
-
         if (!resultFileName) {
             return;
         }
 
-
         const downloadUrl =
-            `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(
-                resultFileName
-            )}`;
+            `${API_BASE_URL}/api/pdfs/download-file/` +
+            encodeURIComponent(resultFileName);
 
+        console.log("Downloading:", downloadUrl);
 
-        console.log(
-            "Downloading:",
-            downloadUrl
-        );
+        const link = document.createElement("a");
 
-
-        const link =
-            document.createElement("a");
-
-
-        link.href =
-            downloadUrl;
-
-
-        link.download =
-            resultFileName;
-
+        link.href = downloadUrl;
+        link.download = resultFileName;
 
         document.body.appendChild(link);
-
         link.click();
-
         document.body.removeChild(link);
     };
-
 
     // =====================================================
     // BACK HOME
     // =====================================================
 
     const handleBackHome = () => {
-
         if (onBackHome) {
             onBackHome();
         }
     };
-
 
     // =====================================================
     // UI
@@ -280,33 +179,18 @@ function PdfBookmark({
     return (
         <div className="featurePage">
 
-            {/* =========================================
-                HEADER
-            ========================================= */}
-
             <div className="featureHeader">
-
-                <h1>
-                    🔖 PDF Bookmarks
-                </h1>
+                <h1>🔖 PDF Bookmarks</h1>
 
                 <p>
                     Add a bookmark to a specific page
                     of your PDF document.
                 </p>
-
             </div>
-
-
-            {/* =========================================
-                MAIN CARD
-            ========================================= */}
 
             <div className="featureCard">
 
-                <h2>
-                    Add PDF Bookmark
-                </h2>
+                <h2>Add PDF Bookmark</h2>
 
                 <p>
                     Select a PDF, enter a bookmark name
@@ -314,195 +198,148 @@ function PdfBookmark({
                     should open.
                 </p>
 
-
-                {/* =====================================
-                    SELECT PDF
-                ===================================== */}
-
+                {/* SELECT PDF */}
                 <div className="formGroup">
 
-                    <label>
-                        Select PDF
-                    </label>
+                    <label>Select PDF</label>
 
                     <select
                         value={selectedPdf}
                         onChange={(e) =>
-                            setSelectedPdf(
-                                e.target.value
-                            )
+                            setSelectedPdf(e.target.value)
                         }
+                        disabled={loading}
                     >
-
                         <option value="">
                             -- Select PDF --
                         </option>
 
                         {pdfList.map((pdf) => (
-
                             <option
                                 key={pdf.id}
-                                value={pdf.id}
+                                value={String(pdf.id)}
                             >
                                 {pdf.fileName}
                             </option>
-
                         ))}
-
                     </select>
 
                 </div>
 
-
-                {/* =====================================
-                    BOOKMARK TITLE
-                ===================================== */}
-
+                {/* BOOKMARK TITLE */}
                 <div className="formGroup">
 
-                    <label>
-                        Bookmark Title
-                    </label>
+                    <label>Bookmark Title</label>
 
                     <input
                         type="text"
                         value={bookmarkTitle}
                         onChange={(e) =>
-                            setBookmarkTitle(
-                                e.target.value
-                            )
+                            setBookmarkTitle(e.target.value)
                         }
                         placeholder="Employee Information"
+                        disabled={loading}
                     />
 
                 </div>
 
-
-                {/* =====================================
-                    PAGE NUMBER
-                ===================================== */}
-
+                {/* PAGE NUMBER */}
                 <div className="formGroup">
 
-                    <label>
-                        Page Number
-                    </label>
+                    <label>Page Number</label>
 
                     <input
                         type="number"
                         min="1"
+                        step="1"
                         value={pageNumber}
                         onChange={(e) =>
                             setPageNumber(
-                                Number(e.target.value)
+                                e.target.value === ""
+                                    ? ""
+                                    : Number(e.target.value)
                             )
                         }
+                        disabled={loading}
                     />
 
                 </div>
 
-
-                {/* =====================================
-                    OUTPUT FILE
-                ===================================== */}
-
+                {/* OUTPUT FILE NAME */}
                 <div className="formGroup">
 
-                    <label>
-                        Output File Name
-                    </label>
+                    <label>Output File Name</label>
 
                     <input
                         type="text"
                         value={outputFileName}
                         onChange={(e) =>
-                            setOutputFileName(
-                                e.target.value
-                            )
+                            setOutputFileName(e.target.value)
                         }
                         placeholder="bookmarked-result.pdf"
+                        disabled={loading}
                     />
 
                 </div>
 
-
-                {/* =====================================
-                    ERROR
-                ===================================== */}
-
+                {/* ERROR MESSAGE */}
                 {error && (
-
-                    <div className="errorMessage">
-
+                    <div className="errorMessage" role="alert">
                         ❌ {error}
-
                     </div>
-
                 )}
 
-
-                {/* =====================================
-                    SUCCESS
-                ===================================== */}
-
+                {/* SUCCESS MESSAGE */}
                 {message && (
-
-                    <div className="successMessage">
-
+                    <div
+                        className="successMessage"
+                        role="status"
+                        aria-live="polite"
+                    >
                         ✅ {message}
-
                     </div>
-
                 )}
 
-
-                {/* =====================================
-                    ADD BOOKMARK BUTTON
-                ===================================== */}
-
+                {/* ADD BOOKMARK BUTTON */}
                 <button
                     className="primaryButton"
                     onClick={handleAddBookmark}
                     disabled={loading}
                 >
-
                     {loading
                         ? "⏳ Adding Bookmark..."
                         : "🔖 Add Bookmark"}
-
                 </button>
 
-
-                {/* =====================================
-                    DOWNLOAD
-                ===================================== */}
-
+                {/* DOWNLOAD */}
                 {resultFileName && (
-
                     <div className="resultActions">
 
                         <button
                             className="downloadButton"
                             onClick={handleDownload}
                         >
-
                             ⬇️ Download Bookmarked PDF
-
                         </button>
 
-
                         <p className="resultFileName">
-
                             📄 {resultFileName}
-
                         </p>
 
                     </div>
+                )}
 
+                {/* BACK HOME */}
+                {onBackHome && (
+                    <button
+                        type="button"
+                        onClick={handleBackHome}
+                    >
+                        Back to Home
+                    </button>
                 )}
 
             </div>
-
         </div>
     );
 }
