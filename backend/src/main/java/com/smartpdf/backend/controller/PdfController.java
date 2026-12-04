@@ -510,13 +510,26 @@ public ResponseEntity<String> deletePdf(
 @PostMapping("/merge")
 public ResponseEntity<String> mergePdfs(
         @RequestParam("pdfIds") String pdfIds,
-        @RequestParam("outputFileName") String outputFileName) {
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
     System.out.println("=== PDF MERGE REQUEST RECEIVED ===");
 
     try {
-        String savedPath =
-                pdfMergeService.mergePdfs(pdfIds, outputFileName);
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
+
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body("Guest identity is missing. Please refresh the page.");
+        }
+
+        String savedPath = pdfMergeService.mergePdfs(
+                pdfIds,
+                outputFileName,
+                guestId
+        );
 
         System.out.println("=== PDF MERGE SUCCESS ===");
 
