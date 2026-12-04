@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -10,24 +11,34 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 
 @Service
 public class PdfBookmarkService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
+    public PdfBookmarkService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
+
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     // ============================================================
     // ADD BOOKMARK
     // ============================================================
 
+    @Transactional
     public String addBookmark(
             Long pdfId,
             String bookmarkTitle,
@@ -35,259 +46,274 @@ public class PdfBookmarkService {
             String outputFileName
     ) throws Exception {
 
-        // --------------------------------------------------------
-        // Validate input
-        // --------------------------------------------------------
+        Path inputFile = null;
+        Path outputPath = null;
 
-        if (pdfId == null) {
-            throw new IllegalArgumentException(
-                    "PDF ID is required"
-            );
-        }
+        boolean temporaryInput = false;
 
-        if (bookmarkTitle == null ||
-                bookmarkTitle.trim().isEmpty()) {
-
-            throw new IllegalArgumentException(
-                    "Bookmark title is required"
-            );
-        }
-
-        if (pageNumber == null ||
-                pageNumber < 1) {
-
-            throw new IllegalArgumentException(
-                    "Page number must be at least 1"
-            );
-        }
-
-
-        // --------------------------------------------------------
-        // Find PDF
-        // --------------------------------------------------------
-
-        PdfFile pdfFile =
-                pdfRepository
-                        .findById(pdfId)
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "PDF not found with ID: "
-                                                + pdfId
-                                )
-                        );
-
-
-        // --------------------------------------------------------
-        // Get PDF path
-        // --------------------------------------------------------
-
-        String inputPath =
-                pdfFile.getFilePath();
-
-
-        if (inputPath == null ||
-                inputPath.trim().isEmpty()) {
-
-            throw new RuntimeException(
-                    "PDF file path is empty"
-            );
-        }
-
-
-        File inputFile =
-                new File(inputPath);
-
-
-        if (!inputFile.exists()) {
-
-            throw new RuntimeException(
-                    "PDF file does not exist: "
-                            + inputPath
-            );
-        }
-
-
-        // --------------------------------------------------------
-        // Load PDF
-        // --------------------------------------------------------
-
-        try (
-                PDDocument document =
-                        Loader.loadPDF(inputFile)
-        ) {
-
+        try {
 
             // ----------------------------------------------------
-            // Check page number
+            // VALIDATE INPUT
             // ----------------------------------------------------
 
-            int totalPages =
-                    document.getNumberOfPages();
+            if (pdfId == null || pdfId <= 0) {
+                throw new IllegalArgumentException(
+                        "Valid PDF ID is required."
+                );
+            }
 
-
-            if (pageNumber > totalPages) {
+            if (bookmarkTitle == null ||
+                    bookmarkTitle.isBlank()) {
 
                 throw new IllegalArgumentException(
-                        "Page number "
-                                + pageNumber
-                                + " is invalid. PDF has "
-                                + totalPages
-                                + " pages."
+                        "Bookmark title is required."
                 );
             }
 
+            if (pageNumber == null || pageNumber < 1) {
+                throw new IllegalArgumentException(
+                        "Page number must be at least 1."
+                );
+            }
 
             // ----------------------------------------------------
-            // Get target page
+            // FIND ORIGINAL PDF
             // ----------------------------------------------------
 
-            PDPage targetPage =
-                    document.getPage(
-                            pageNumber - 1
+            PdfFile pdfFile = pdfRepository.findById(pdfId)
+                    .orElseThrow(() ->
+                            new IllegalArgumentException(
+                                    "PDF not found with ID: " + pdfId
+                            )
                     );
 
+            String storedPath = pdfFile.getFilePath();
 
-            // ----------------------------------------------------
-            // Get existing bookmark tree
-            // ----------------------------------------------------
-
-            PDDocumentOutline outline =
-                    document
-                            .getDocumentCatalog()
-                            .getDocumentOutline();
-
-
-            // ----------------------------------------------------
-            // Create bookmark tree if needed
-            // ----------------------------------------------------
-
-            if (outline == null) {
-
-                outline =
-                        new PDDocumentOutline();
-
-                document
-                        .getDocumentCatalog()
-                        .setDocumentOutline(
-                                outline
-                        );
-            }
-
-
-            // ----------------------------------------------------
-            // Create bookmark
-            // ----------------------------------------------------
-
-            PDOutlineItem bookmark =
-                    new PDOutlineItem();
-
-
-            bookmark.setTitle(
-                    bookmarkTitle.trim()
-            );
-
-
-            // ----------------------------------------------------
-            // Link bookmark to page
-            // ----------------------------------------------------
-
-            bookmark.setDestination(
-                    targetPage
-            );
-
-
-            // ----------------------------------------------------
-            // Add bookmark
-            // ----------------------------------------------------
-
-            outline.addLast(
-                    bookmark
-            );
-
-
-            // ----------------------------------------------------
-            // Open bookmark tree
-            // ----------------------------------------------------
-
-            outline.openNode();
-
-
-            // ----------------------------------------------------
-            // Output filename
-            // ----------------------------------------------------
-
-            String finalOutputFileName =
-                    outputFileName;
-
-
-            if (finalOutputFileName == null ||
-                    finalOutputFileName.trim().isEmpty()) {
-
-                finalOutputFileName =
-                        "bookmarked-" +
-                                inputFile.getName();
-            }
-
-
-            finalOutputFileName =
-                    finalOutputFileName.trim();
-
-
-            if (!finalOutputFileName
-                    .toLowerCase()
-                    .endsWith(".pdf")) {
-
-                finalOutputFileName += ".pdf";
-            }
-
-
-            // ----------------------------------------------------
-            // Output path
-            // ----------------------------------------------------
-
-            Path parentDirectory =
-                    inputFile.toPath()
-                            .getParent();
-
-
-            if (parentDirectory == null) {
-
-                throw new RuntimeException(
-                        "Unable to determine PDF directory"
+            if (storedPath == null || storedPath.isBlank()) {
+                throw new IOException(
+                        "Original PDF storage path is missing."
                 );
             }
 
+            // ----------------------------------------------------
+            // DOWNLOAD ORIGINAL PDF
+            // ----------------------------------------------------
 
-            Path outputPath =
-                    parentDirectory.resolve(
-                            finalOutputFileName
+            try {
+
+                Path possibleLocalPath =
+                        Paths.get(storedPath)
+                                .toAbsolutePath()
+                                .normalize();
+
+                if (Files.isRegularFile(possibleLocalPath)
+                        && Files.isReadable(possibleLocalPath)) {
+
+                    inputFile = possibleLocalPath;
+
+                }
+
+            } catch (InvalidPathException ignored) {
+                // The path may be a Backblaze object key.
+            }
+
+            if (inputFile == null) {
+
+                inputFile = storageService.downloadFile(storedPath);
+
+                temporaryInput = true;
+
+                if (inputFile == null ||
+                        !Files.isRegularFile(inputFile) ||
+                        !Files.isReadable(inputFile)) {
+
+                    throw new IOException(
+                            "Unable to download the original PDF from Backblaze."
                     );
-
-
-            // ----------------------------------------------------
-            // Save
-            // ----------------------------------------------------
-
-            document.save(
-                    outputPath.toFile()
-            );
-
+                }
+            }
 
             // ----------------------------------------------------
-            // Verify
+            // GENERATE OUTPUT FILENAME
             // ----------------------------------------------------
 
-            if (!Files.exists(outputPath)) {
+            String safeName = outputFileName;
 
-                throw new RuntimeException(
-                        "Bookmark PDF was not created"
+            if (safeName == null || safeName.isBlank()) {
+                safeName = "bookmarked-result.pdf";
+            }
+
+            safeName = safeName.trim();
+
+            try {
+                safeName = Paths.get(safeName)
+                        .getFileName()
+                        .toString();
+            } catch (InvalidPathException e) {
+                throw new IOException(
+                        "Invalid output filename.", e
                 );
             }
 
+            if (!safeName.toLowerCase().endsWith(".pdf")) {
+                safeName += ".pdf";
+            }
 
-            return outputPath
-                    .toAbsolutePath()
-                    .toString();
+            if (!safeName.matches("[a-zA-Z0-9 _.-]+\\.pdf")
+                    || safeName.equals(".pdf")
+                    || safeName.equals("..pdf")) {
+
+                throw new IOException(
+                        "Invalid output PDF filename."
+                );
+            }
+
+            // Add timestamp to prevent filename collisions.
+            safeName = System.currentTimeMillis() + "_" + safeName;
+
+            // ----------------------------------------------------
+            // CREATE TEMPORARY OUTPUT FILE
+            // ----------------------------------------------------
+
+            outputPath = Files.createTempFile(
+                    "bookmarked-",
+                    ".pdf"
+            );
+
+            // ----------------------------------------------------
+            // LOAD PDF AND ADD BOOKMARK
+            // ----------------------------------------------------
+
+            try (PDDocument document =
+                         Loader.loadPDF(inputFile.toFile())) {
+
+                int totalPages = document.getNumberOfPages();
+
+                if (pageNumber > totalPages) {
+                    throw new IllegalArgumentException(
+                            "Page number " + pageNumber
+                                    + " is invalid. PDF has "
+                                    + totalPages + " pages."
+                    );
+                }
+
+                PDPage targetPage =
+                        document.getPage(pageNumber - 1);
+
+                // Get existing bookmark tree.
+                PDDocumentOutline outline =
+                        document.getDocumentCatalog()
+                                .getDocumentOutline();
+
+                // Create bookmark tree if it does not exist.
+                if (outline == null) {
+
+                    outline = new PDDocumentOutline();
+
+                    document.getDocumentCatalog()
+                            .setDocumentOutline(outline);
+                }
+
+                // Create bookmark.
+                PDOutlineItem bookmark = new PDOutlineItem();
+
+                bookmark.setTitle(bookmarkTitle.trim());
+
+                bookmark.setDestination(targetPage);
+
+                // Add bookmark.
+                outline.addLast(bookmark);
+
+                outline.openNode();
+
+                // Save modified PDF.
+                document.save(outputPath.toFile());
+            }
+
+            // ----------------------------------------------------
+            // VERIFY OUTPUT PDF
+            // ----------------------------------------------------
+
+            if (!Files.isRegularFile(outputPath)
+                    || Files.size(outputPath) == 0) {
+
+                throw new IOException(
+                        "Bookmarked PDF was not created."
+                );
+            }
+
+            // ----------------------------------------------------
+            // UPLOAD TO BACKBLAZE
+            // ----------------------------------------------------
+
+            String objectKey = "bookmarked/" + safeName;
+
+            storageService.uploadPath(
+                    outputPath,
+                    objectKey
+            );
+
+            // ----------------------------------------------------
+            // SAVE NEW PDF RECORD IN DATABASE
+            // ----------------------------------------------------
+
+            PdfFile bookmarkedPdf = new PdfFile();
+
+            bookmarkedPdf.setFileName(safeName);
+
+            bookmarkedPdf.setFilePath(objectKey);
+
+            bookmarkedPdf.setFileSize(
+                    Files.size(outputPath)
+            );
+
+            // Preserve the original PDF's guest ownership.
+            bookmarkedPdf.setGuestId(
+                    pdfFile.getGuestId()
+            );
+
+            pdfRepository.save(bookmarkedPdf);
+
+            System.out.println(
+                    "=== PDF BOOKMARK CREATED SUCCESSFULLY ==="
+            );
+
+            System.out.println(
+                    "Generated file: " + safeName
+            );
+
+            return objectKey;
+
+        } catch (Exception e) {
+
+            System.err.println(
+                    "=== PDF BOOKMARK FAILED ==="
+            );
+
+            e.printStackTrace();
+
+            throw e;
+
+        } finally {
+
+            // Clean up downloaded temporary original.
+            if (temporaryInput && inputFile != null) {
+                try {
+                    Files.deleteIfExists(inputFile);
+                } catch (IOException ignored) {
+                    // Best-effort cleanup.
+                }
+            }
+
+            // Clean up temporary output.
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                    // Best-effort cleanup.
+                }
+            }
         }
     }
 }
