@@ -148,43 +148,50 @@ public class PdfService {
                 .orElse(null);
     }
 
+public void deletePdf(Long id, String guestId) throws IOException {
 
-    // =========================================================
-    // 4. DELETE PDF FROM BACKBLAZE AND DATABASE
-    // =========================================================
+    System.out.println("========== PDF DELETE START ==========");
 
-    public void deletePdf(Long id, String guestId) throws IOException {
+    System.out.println("PDF ID: " + id);
+    System.out.println("Guest ID: " + guestId);
 
-        if (guestId == null || guestId.isBlank()) {
-            throw new IOException("Guest identity is missing");
-        }
-
-        PdfFile pdf = pdfRepository
-                .findByIdAndGuestId(id, guestId)
-                .orElse(null);
-
-        if (pdf == null) {
-            throw new IOException("PDF not found");
-        }
-
-        String objectKey = pdf.getFilePath();
-
-        if (objectKey == null || objectKey.isBlank()) {
-            throw new IOException("File storage key not found");
-        }
-
-        // Delete the actual file from Backblaze B2
-        storageService.deleteFile(objectKey);
-
-        // Delete only this guest's database record
-        pdfRepository.deleteByIdAndGuestId(id, guestId);
-
-        System.out.println("=================================");
-        System.out.println("PDF DELETE SUCCESS");
-        System.out.println("Database ID : " + id);
-        System.out.println("B2 object key : " + objectKey);
-        System.out.println("=================================");
+    if (guestId == null || guestId.isBlank()) {
+        throw new IOException("Guest identity is missing");
     }
+
+    PdfFile pdf = pdfRepository
+            .findByIdAndGuestId(id, guestId)
+            .orElse(null);
+
+    if (pdf == null) {
+        throw new IOException("PDF not found");
+    }
+
+    String objectKey = pdf.getFilePath();
+
+    System.out.println("PDF FOUND IN DATABASE");
+    System.out.println("Object Key: " + objectKey);
+
+    if (objectKey == null || objectKey.isBlank()) {
+        throw new IOException("File storage key not found");
+    }
+
+    // STEP 1: Delete from Backblaze
+    System.out.println("STEP 1: DELETING FROM BACKBLAZE");
+
+    storageService.deleteFile(objectKey);
+
+    System.out.println("STEP 1 SUCCESS");
+
+    // STEP 2: Delete from MySQL
+    System.out.println("STEP 2: DELETING FROM DATABASE");
+
+    pdfRepository.deleteByIdAndGuestId(id, guestId);
+
+    System.out.println("STEP 2 SUCCESS");
+
+    System.out.println("========== PDF DELETE COMPLETE ==========");
+}
 
 
     // =========================================================
