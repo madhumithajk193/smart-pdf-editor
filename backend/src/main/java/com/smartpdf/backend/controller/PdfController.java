@@ -226,40 +226,92 @@ public ResponseEntity<Resource> downloadPdf(
     }
 }
 
-    // Download generated PDF by file name
-    @GetMapping("/download-file/{fileName:.+}")
-    public ResponseEntity<Resource> downloadGeneratedPdf(
-            @PathVariable String fileName) {
+    
+// Download generated PDF from Backblaze B2
+@GetMapping("/download-file/{fileName:.+}")
+public ResponseEntity<Resource> downloadGeneratedPdf(
+        @PathVariable String fileName,
+        HttpServletRequest request) {
 
-        try {
+    try {
 
-            Path filePath = Paths.get("uploads")
-                    .resolve(fileName)
-                    .normalize();
+        // 1. Get guest ID
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            if (!Files.exists(filePath)) {
-                return ResponseEntity.notFound().build();
-            }
+        System.out.println("=== BOOKMARK DOWNLOAD DEBUG ===");
+        System.out.println("Filename: " + fileName);
+        System.out.println("Guest ID: " + guestId);
 
-            Resource resource = new FileSystemResource(filePath);
-
-            return ResponseEntity.ok()
-                    .contentType(MediaType.APPLICATION_PDF)
-                    .header(
-                            HttpHeaders.CONTENT_DISPOSITION,
-                            "attachment; filename=\"" + fileName + "\""
-                    )
-                    .body(resource);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .build();
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(
+                    HttpStatus.UNAUTHORIZED
+            ).build();
         }
+
+        // 2. Find PDF belonging to this guest
+        PdfFile pdfFile = pdfRepository
+                .findByFileNameAndGuestId(fileName, guestId)
+                .orElse(null);
+
+        System.out.println(
+                "PDF found in database: " + (pdfFile != null)
+        );
+
+        if (pdfFile == null) {
+            System.out.println("PDF DATABASE LOOKUP FAILED");
+            return ResponseEntity.notFound().build();
+        }
+
+        // 3. Get Backblaze storage path
+        String storedPath = pdfFile.getFilePath();
+
+        System.out.println("Stored B2 path: " + storedPath);
+        System.out.println("Database guest ID: " + pdfFile.getGuestId());
+
+        if (storedPath == null || storedPath.isBlank()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        // 4. Download from Backblaze
+        Path filePath = storageService.downloadFile(storedPath);
+
+        if (filePath == null ||
+                !Files.isRegularFile(filePath)) {
+
+            System.out.println("BACKBLAZE DOWNLOAD FAILED");
+
+            return ResponseEntity.notFound().build();
+        }
+
+        // 5. Return PDF to browser
+        Resource resource = new FileSystemResource(filePath);
+
+        System.out.println("BOOKMARK DOWNLOAD SUCCESS");
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment()
+                                .filename(pdfFile.getFileName())
+                                .build()
+                                .toString()
+                )
+                .body(resource);
+
+    } catch (Exception e) {
+
+        System.err.println("BOOKMARK DOWNLOAD ERROR");
+        e.printStackTrace();
+
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .build();
     }
+}
+
 
     // Download merged PDF
 @GetMapping("/download-merged/{fileName}")
