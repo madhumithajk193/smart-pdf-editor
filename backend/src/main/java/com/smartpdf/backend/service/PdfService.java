@@ -25,7 +25,11 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
-
+import org.springframework.transaction.annotation.Transactional;
+@Transactional
+public void deletePdf(Long pdfId, String guestId) {
+    // Keep your existing method body unchanged
+}
 @Service
 public class PdfService {
 
