@@ -1,6 +1,10 @@
+
 import React, { useState } from "react";
 
-const API_BASE = "http://localhost:8080";
+const API_BASE = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function PdfSignatureVerification({ pdfList = [] }) {
 
@@ -9,10 +13,7 @@ function PdfSignatureVerification({ pdfList = [] }) {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
-    // ============================================================
     // VERIFY SIGNATURE
-    // ============================================================
-
     const verifySignature = async () => {
 
         if (!selectedPdfId) {
@@ -28,7 +29,11 @@ function PdfSignatureVerification({ pdfList = [] }) {
         try {
 
             const response = await fetch(
-                `${API_BASE}/api/signature/verify/${selectedPdfId}`
+                `${API_BASE}/api/signature/verify/${encodeURIComponent(selectedPdfId)}`,
+                {
+                    method: "GET",
+                    credentials: "include"
+                }
             );
 
             const data = await response.json();
@@ -43,7 +48,7 @@ function PdfSignatureVerification({ pdfList = [] }) {
 
         } catch (err) {
 
-            console.error(err);
+            console.error("Signature verification error:", err);
 
             setError(
                 err.message ||
@@ -56,13 +61,8 @@ function PdfSignatureVerification({ pdfList = [] }) {
         }
     };
 
-
-    // ============================================================
     // GET PDF NAME
-    // ============================================================
-
     const getPdfName = (pdf) => {
-
         return (
             pdf.fileName ||
             pdf.filename ||
@@ -71,55 +71,29 @@ function PdfSignatureVerification({ pdfList = [] }) {
         );
     };
 
-
-    // ============================================================
-    // RENDER
-    // ============================================================
-
     return (
         <div className="featureContainer">
 
-            {/* ================================================== */}
-            {/* TITLE */}
-            {/* ================================================== */}
-
             <div className="featureHeader">
-
-                <div className="featureIcon">
-                    🔐
-                </div>
+                <div className="featureIcon">🔐</div>
 
                 <div>
-                    <h1>
-                        Digital Signature Verification
-                    </h1>
-
+                    <h1>Digital Signature Verification</h1>
                     <p>
                         Check whether a PDF contains a digital signature.
                     </p>
                 </div>
-
             </div>
-
-
-            {/* ================================================== */}
-            {/* PDF SELECTION */}
-            {/* ================================================== */}
 
             <div className="featureCard">
 
-                <h2>
-                    Select PDF
-                </h2>
+                <h2>Select PDF</h2>
 
                 {pdfList.length === 0 ? (
-
                     <div className="emptyMessage">
                         No uploaded PDFs available.
                     </div>
-
                 ) : (
-
                     <select
                         value={selectedPdfId}
                         onChange={(e) => {
@@ -129,78 +103,38 @@ function PdfSignatureVerification({ pdfList = [] }) {
                         }}
                         className="pdfSelect"
                     >
-
-                        <option value="">
-                            Select a PDF
-                        </option>
+                        <option value="">Select a PDF</option>
 
                         {pdfList.map((pdf) => (
-
-                            <option
-                                key={pdf.id}
-                                value={pdf.id}
-                            >
+                            <option key={pdf.id} value={pdf.id}>
                                 {getPdfName(pdf)}
                             </option>
-
                         ))}
-
                     </select>
                 )}
-
-
-                {/* ================================================== */}
-                {/* VERIFY BUTTON */}
-                {/* ================================================== */}
 
                 <button
                     className="primaryButton"
                     onClick={verifySignature}
-                    disabled={
-                        loading ||
-                        !selectedPdfId
-                    }
+                    disabled={loading || !selectedPdfId}
                 >
-
                     {loading
                         ? "Verifying..."
-                        : "🔍 Verify Digital Signature"
-                    }
-
+                        : "🔍 Verify Digital Signature"}
                 </button>
 
-
-                {/* ================================================== */}
-                {/* ERROR */}
-                {/* ================================================== */}
-
                 {error && (
-
                     <div className="errorMessage">
                         ❌ {error}
                     </div>
-
                 )}
 
             </div>
 
-
-            {/* ================================================== */}
-            {/* RESULT */}
-            {/* ================================================== */}
-
             {result && (
-
                 <div className="featureCard">
 
-                    <h2>
-                        Verification Result
-                    </h2>
-
-
-                    {/* ========================================== */}
-                    {/* SIGNED / UNSIGNED */}
-                    {/* ========================================== */}
+                    <h2>Verification Result</h2>
 
                     <div
                         className={
@@ -209,231 +143,104 @@ function PdfSignatureVerification({ pdfList = [] }) {
                                 : "signatureStatus unsigned"
                         }
                     >
-
                         <span className="statusIcon">
-
-                            {result.signed
-                                ? "✅"
-                                : "❌"
-                            }
-
+                            {result.signed ? "✅" : "❌"}
                         </span>
 
                         <div>
-
                             <strong>
                                 {result.signed
                                     ? "Digital Signature Found"
-                                    : "No Digital Signature"
-                                }
+                                    : "No Digital Signature"}
                             </strong>
 
-                            <p>
-                                {result.message}
-                            </p>
-
+                            <p>{result.message}</p>
                         </div>
-
                     </div>
-
-
-                    {/* ========================================== */}
-                    {/* PDF INFORMATION */}
-                    {/* ========================================== */}
 
                     <div className="signatureInfo">
 
                         <div className="infoRow">
-
-                            <span>
-                                PDF
-                            </span>
-
-                            <strong>
-                                {result.fileName}
-                            </strong>
-
+                            <span>PDF</span>
+                            <strong>{result.fileName}</strong>
                         </div>
 
-
                         <div className="infoRow">
-
-                            <span>
-                                Signature Count
-                            </span>
-
-                            <strong>
-                                {result.signatureCount ?? 0}
-                            </strong>
-
+                            <span>Signature Count</span>
+                            <strong>{result.signatureCount ?? 0}</strong>
                         </div>
 
                     </div>
 
-
-                    {/* ================================================== */}
-                    {/* SIGNATURE DETAILS */}
-                    {/* ================================================== */}
-
                     {result.signatures &&
                         result.signatures.length > 0 && (
 
-                            <div className="signatureDetails">
+                        <div className="signatureDetails">
 
-                                <h3>
-                                    Signature Details
-                                </h3>
+                            <h3>Signature Details</h3>
 
+                            {result.signatures.map((signature, index) => (
 
-                                {result.signatures.map(
-                                    (signature, index) => (
+                                <div className="signatureBox" key={index}>
 
-                                        <div
-                                            className="signatureBox"
-                                            key={index}
-                                        >
+                                    <h4>Signature {index + 1}</h4>
 
-                                            <h4>
-                                                Signature {index + 1}
-                                            </h4>
+                                    <div className="infoRow">
+                                        <span>Signer Name</span>
+                                        <strong>{signature.name || "Not provided"}</strong>
+                                    </div>
 
+                                    <div className="infoRow">
+                                        <span>Location</span>
+                                        <strong>{signature.location || "Not provided"}</strong>
+                                    </div>
 
-                                            <div className="infoRow">
+                                    <div className="infoRow">
+                                        <span>Reason</span>
+                                        <strong>{signature.reason || "Not provided"}</strong>
+                                    </div>
 
-                                        <span>
-                                            Signer Name
-                                        </span>
+                                    <div className="infoRow">
+                                        <span>Contact</span>
+                                        <strong>{signature.contactInfo || "Not provided"}</strong>
+                                    </div>
 
-                                                <strong>
-                                                    {signature.name ||
-                                                        "Not provided"}
-                                                </strong>
+                                    <div className="infoRow">
+                                        <span>Signature Date</span>
+                                        <strong>{signature.signDate || "Not provided"}</strong>
+                                    </div>
 
-                                            </div>
+                                    <div className="infoRow">
+                                        <span>SubFilter</span>
+                                        <strong>{signature.subFilter || "Not provided"}</strong>
+                                    </div>
 
+                                    <div className="infoRow">
+                                        <span>Status</span>
+                                        <strong>{signature.status || "Unknown"}</strong>
+                                    </div>
 
-                                            <div className="infoRow">
+                                    <div className="infoRow">
+                                        <span>Cryptographic Verification</span>
+                                        <strong>
+                                            {signature.cryptographicVerification || "Not verified"}
+                                        </strong>
+                                    </div>
 
-                                        <span>
-                                            Location
-                                        </span>
+                                </div>
 
-                                                <strong>
-                                                    {signature.location ||
-                                                        "Not provided"}
-                                                </strong>
-
-                                            </div>
-
-
-                                            <div className="infoRow">
-
-                                        <span>
-                                            Reason
-                                        </span>
-
-                                                <strong>
-                                                    {signature.reason ||
-                                                        "Not provided"}
-                                                </strong>
-
-                                            </div>
-
-
-                                            <div className="infoRow">
-
-                                        <span>
-                                            Contact
-                                        </span>
-
-                                                <strong>
-                                                    {signature.contactInfo ||
-                                                        "Not provided"}
-                                                </strong>
-
-                                            </div>
-
-
-                                            <div className="infoRow">
-
-                                        <span>
-                                            Signature Date
-                                        </span>
-
-                                                <strong>
-                                                    {signature.signDate ||
-                                                        "Not provided"}
-                                                </strong>
-
-                                            </div>
-
-
-                                            <div className="infoRow">
-
-                                        <span>
-                                            SubFilter
-                                        </span>
-
-                                                <strong>
-                                                    {signature.subFilter ||
-                                                        "Not provided"}
-                                                </strong>
-
-                                            </div>
-
-
-                                            <div className="infoRow">
-
-                                        <span>
-                                            Status
-                                        </span>
-
-                                                <strong>
-                                                    {signature.status ||
-                                                        "Unknown"}
-                                                </strong>
-
-                                            </div>
-
-
-                                            <div className="infoRow">
-
-                                        <span>
-                                            Cryptographic Verification
-                                        </span>
-
-                                                <strong>
-                                                    {signature.cryptographicVerification ||
-                                                        "Not verified"}
-                                                </strong>
-
-                                            </div>
-
-                                        </div>
-
-                                    ))}
-
-                            </div>
-
-                        )}
-
-
-                    {/* ================================================== */}
-                    {/* VERIFICATION NOTE */}
-                    {/* ================================================== */}
-
-                    {result.verificationNote && (
-
-                        <div className="verificationNote">
-
-                            ℹ️ {result.verificationNote}
+                            ))}
 
                         </div>
+                    )}
 
+                    {result.verificationNote && (
+                        <div className="verificationNote">
+                            ℹ️ {result.verificationNote}
+                        </div>
                     )}
 
                 </div>
-
             )}
 
         </div>
