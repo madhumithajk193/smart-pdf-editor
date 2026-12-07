@@ -21,15 +21,12 @@ import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
-import org.springframework.transaction.annotation.Transactional;
-@Transactional
-public void deletePdf(Long pdfId, String guestId) {
-    // Keep your existing method body unchanged
-}
+
 @Service
 public class PdfService {
 
@@ -38,7 +35,6 @@ public class PdfService {
 
     @Autowired
     private BackblazeStorageService storageService;
-
 
     // =========================================================
     // 1. UPLOAD PDF, WORD AND EXCEL FILES TO BACKBLAZE
@@ -57,21 +53,18 @@ public class PdfService {
             );
         }
 
-        // Get original filename
         String originalFileName = file.getOriginalFilename();
 
         if (originalFileName == null || originalFileName.isBlank()) {
             throw new IOException("Invalid file name");
         }
 
-        // Remove directory information
         originalFileName = java.nio.file.Paths.get(originalFileName)
                 .getFileName()
                 .toString();
 
         String lowerFileName = originalFileName.toLowerCase();
 
-        // Check extension
         boolean isPdf = lowerFileName.endsWith(".pdf");
         boolean isDoc = lowerFileName.endsWith(".doc");
         boolean isDocx = lowerFileName.endsWith(".docx");
@@ -84,7 +77,6 @@ public class PdfService {
             );
         }
 
-        // Upload directly to Backblaze B2
         String objectKey = storageService.uploadFile(file);
 
         if (objectKey == null || objectKey.isBlank()) {
@@ -100,14 +92,11 @@ public class PdfService {
         System.out.println("File size     : " + file.getSize());
         System.out.println("=================================");
 
-        // Save information in database
         PdfFile pdf = new PdfFile();
 
         pdf.setFileName(originalFileName);
         pdf.setFilePath(objectKey);
         pdf.setFileSize(file.getSize());
-
-        // Associate this file with its guest
         pdf.setGuestId(guestId);
 
         PdfFile savedPdf = pdfRepository.save(pdf);
@@ -119,7 +108,6 @@ public class PdfService {
 
         return savedPdf;
     }
-
 
     // =========================================================
     // 2. GET ALL PDFs BELONGING TO A GUEST
@@ -136,7 +124,6 @@ public class PdfService {
         return pdfRepository.findAllByGuestId(guestId);
     }
 
-
     // =========================================================
     // 3. GET PDF BY ID AND GUEST ID
     // =========================================================
@@ -152,51 +139,55 @@ public class PdfService {
                 .orElse(null);
     }
 
-public void deletePdf(Long id, String guestId) throws IOException {
+    // =========================================================
+    // 4. DELETE PDF FROM BACKBLAZE AND DATABASE
+    // =========================================================
 
-    System.out.println("========== PDF DELETE START ==========");
+    @Transactional
+    public void deletePdf(Long id, String guestId) throws IOException {
 
-    System.out.println("PDF ID: " + id);
-    System.out.println("Guest ID: " + guestId);
+        System.out.println("========== PDF DELETE START ==========");
 
-    if (guestId == null || guestId.isBlank()) {
-        throw new IOException("Guest identity is missing");
+        System.out.println("PDF ID: " + id);
+        System.out.println("Guest ID: " + guestId);
+
+        if (guestId == null || guestId.isBlank()) {
+            throw new IOException("Guest identity is missing");
+        }
+
+        PdfFile pdf = pdfRepository
+                .findByIdAndGuestId(id, guestId)
+                .orElse(null);
+
+        if (pdf == null) {
+            throw new IOException("PDF not found");
+        }
+
+        String objectKey = pdf.getFilePath();
+
+        System.out.println("PDF FOUND IN DATABASE");
+        System.out.println("Object Key: " + objectKey);
+
+        if (objectKey == null || objectKey.isBlank()) {
+            throw new IOException("File storage key not found");
+        }
+
+        // STEP 1: Delete from Backblaze
+        System.out.println("STEP 1: DELETING FROM BACKBLAZE");
+
+        storageService.deleteFile(objectKey);
+
+        System.out.println("STEP 1 SUCCESS");
+
+        // STEP 2: Delete from MySQL
+        System.out.println("STEP 2: DELETING FROM DATABASE");
+
+        pdfRepository.deleteByIdAndGuestId(id, guestId);
+
+        System.out.println("STEP 2 SUCCESS");
+
+        System.out.println("========== PDF DELETE COMPLETE ==========");
     }
-
-    PdfFile pdf = pdfRepository
-            .findByIdAndGuestId(id, guestId)
-            .orElse(null);
-
-    if (pdf == null) {
-        throw new IOException("PDF not found");
-    }
-
-    String objectKey = pdf.getFilePath();
-
-    System.out.println("PDF FOUND IN DATABASE");
-    System.out.println("Object Key: " + objectKey);
-
-    if (objectKey == null || objectKey.isBlank()) {
-        throw new IOException("File storage key not found");
-    }
-
-    // STEP 1: Delete from Backblaze
-    System.out.println("STEP 1: DELETING FROM BACKBLAZE");
-
-    storageService.deleteFile(objectKey);
-
-    System.out.println("STEP 1 SUCCESS");
-
-    // STEP 2: Delete from MySQL
-    System.out.println("STEP 2: DELETING FROM DATABASE");
-
-    pdfRepository.deleteByIdAndGuestId(id, guestId);
-
-    System.out.println("STEP 2 SUCCESS");
-
-    System.out.println("========== PDF DELETE COMPLETE ==========");
-}
-
 
     // =========================================================
     // 5. EXCEL TO PDF
@@ -205,27 +196,21 @@ public void deletePdf(Long id, String guestId) throws IOException {
     public byte[] convertExcelToPdf(MultipartFile file)
             throws IOException {
 
-        // Check file
         if (file == null || file.isEmpty()) {
             throw new IOException(
                     "Please select an Excel file"
             );
         }
 
-        String originalFileName =
-                file.getOriginalFilename();
+        String originalFileName = file.getOriginalFilename();
 
         if (originalFileName == null ||
                 originalFileName.isBlank()) {
 
-            throw new IOException(
-                    "Invalid Excel file name"
-            );
+            throw new IOException("Invalid Excel file name");
         }
 
-        // Check extension
-        String lowerName =
-                originalFileName.toLowerCase();
+        String lowerName = originalFileName.toLowerCase();
 
         if (!lowerName.endsWith(".xlsx") &&
                 !lowerName.endsWith(".xls")) {
@@ -241,109 +226,69 @@ public void deletePdf(Long id, String guestId) throws IOException {
         System.out.println("Size       : " + file.getSize());
         System.out.println("=================================");
 
-        // Create Excel workbook and PDF document
         try (
                 Workbook workbook =
-                        WorkbookFactory.create(
-                                file.getInputStream()
-                        );
+                        WorkbookFactory.create(file.getInputStream());
 
-                PDDocument document =
-                        new PDDocument();
+                PDDocument document = new PDDocument();
 
                 ByteArrayOutputStream output =
                         new ByteArrayOutputStream()
         ) {
 
-            DataFormatter formatter =
-                    new DataFormatter();
+            DataFormatter formatter = new DataFormatter();
 
-            PDType1Font font =
-                    new PDType1Font(
-                            Standard14Fonts.FontName.HELVETICA
-                    );
+            PDType1Font font = new PDType1Font(
+                    Standard14Fonts.FontName.HELVETICA
+            );
 
-            PDType1Font boldFont =
-                    new PDType1Font(
-                            Standard14Fonts.FontName.HELVETICA_BOLD
-                    );
+            PDType1Font boldFont = new PDType1Font(
+                    Standard14Fonts.FontName.HELVETICA_BOLD
+            );
 
             float margin = 40;
-
-            float pageWidth =
-                    PDRectangle.A4.getWidth();
-
-            float pageHeight =
-                    PDRectangle.A4.getHeight();
-
-            float usableWidth =
-                    pageWidth - (margin * 2);
-
+            float pageWidth = PDRectangle.A4.getWidth();
+            float pageHeight = PDRectangle.A4.getHeight();
+            float usableWidth = pageWidth - (margin * 2);
             float rowHeight = 18;
-
             float fontSize = 8;
 
-            // Process every Excel sheet
             for (int sheetIndex = 0;
-                 sheetIndex < workbook.getNumberOfSheets();
-                 sheetIndex++) {
+                    sheetIndex < workbook.getNumberOfSheets();
+                    sheetIndex++) {
 
-                Sheet sheet =
-                        workbook.getSheetAt(sheetIndex);
+                Sheet sheet = workbook.getSheetAt(sheetIndex);
 
                 System.out.println(
-                        "Processing sheet: "
-                                + sheet.getSheetName()
+                        "Processing sheet: " + sheet.getSheetName()
                 );
 
-                // Empty sheet
                 if (sheet.getPhysicalNumberOfRows() == 0) {
 
-                    PDPage page =
-                            new PDPage(PDRectangle.A4);
-
+                    PDPage page = new PDPage(PDRectangle.A4);
                     document.addPage(page);
 
-                    try (
-                            PDPageContentStream content =
-                                    new PDPageContentStream(
-                                            document,
-                                            page
-                                    )
-                    ) {
+                    try (PDPageContentStream content =
+                            new PDPageContentStream(document, page)) {
 
                         content.beginText();
-
-                        content.setFont(
-                                boldFont,
-                                12
-                        );
-
+                        content.setFont(boldFont, 12);
                         content.newLineAtOffset(
                                 margin,
                                 pageHeight - margin
                         );
-
-                        content.showText(
-                                cleanText(
-                                        sheet.getSheetName()
-                                )
-                        );
-
+                        content.showText(cleanText(sheet.getSheetName()));
                         content.endText();
                     }
 
                     continue;
                 }
 
-                // Find maximum columns
                 int maxColumns = 0;
 
                 for (Row row : sheet) {
-
                     if (row.getLastCellNum() > maxColumns) {
-                        maxColumns =
-                                row.getLastCellNum();
+                        maxColumns = row.getLastCellNum();
                     }
                 }
 
@@ -351,117 +296,68 @@ public void deletePdf(Long id, String guestId) throws IOException {
                     maxColumns = 1;
                 }
 
-                // Calculate column width
-                float columnWidth =
-                        usableWidth / maxColumns;
+                float columnWidth = usableWidth / maxColumns;
 
-                // Prevent columns from becoming too wide
                 if (columnWidth > 120) {
                     columnWidth = 120;
                 }
 
-                // Create first page
-                PDPage page =
-                        new PDPage(PDRectangle.A4);
-
+                PDPage page = new PDPage(PDRectangle.A4);
                 document.addPage(page);
 
                 PDPageContentStream content =
-                        new PDPageContentStream(
-                                document,
-                                page
-                        );
+                        new PDPageContentStream(document, page);
 
-                float y =
-                        pageHeight - margin;
+                float y = pageHeight - margin;
 
-                // Sheet title
                 content.beginText();
-
-                content.setFont(
-                        boldFont,
-                        12
-                );
-
-                content.newLineAtOffset(
-                        margin,
-                        y
-                );
-
-                content.showText(
-                        cleanText(
-                                sheet.getSheetName()
-                        )
-                );
-
+                content.setFont(boldFont, 12);
+                content.newLineAtOffset(margin, y);
+                content.showText(cleanText(sheet.getSheetName()));
                 content.endText();
 
                 y -= 25;
 
-                // Process rows
                 for (Row row : sheet) {
 
-                    // New page if required
                     if (y < margin + rowHeight) {
 
                         content.close();
 
-                        page =
-                                new PDPage(
-                                        PDRectangle.A4
-                                );
-
+                        page = new PDPage(PDRectangle.A4);
                         document.addPage(page);
 
-                        content =
-                                new PDPageContentStream(
-                                        document,
-                                        page
-                                );
+                        content = new PDPageContentStream(
+                                document,
+                                page
+                        );
 
-                        y =
-                                pageHeight - margin;
+                        y = pageHeight - margin;
                     }
 
-                    // Process cells
                     for (int column = 0;
-                         column < maxColumns;
-                         column++) {
+                            column < maxColumns;
+                            column++) {
 
-                        Cell cell =
-                                row.getCell(
-                                        column,
-                                        Row.MissingCellPolicy
-                                                .RETURN_BLANK_AS_NULL
-                                );
+                        Cell cell = row.getCell(
+                                column,
+                                Row.MissingCellPolicy.RETURN_BLANK_AS_NULL
+                        );
 
                         String value = "";
 
                         if (cell != null) {
-
-                            value =
-                                    formatter.formatCellValue(
-                                            cell
-                                    );
+                            value = formatter.formatCellValue(cell);
                         }
 
-                        value =
-                                cleanText(value);
+                        value = cleanText(value);
 
-                        // Limit text length
                         if (value.length() > 20) {
-                            value =
-                                    value.substring(
-                                            0,
-                                            20
-                                    );
+                            value = value.substring(0, 20);
                         }
 
-                        float x =
-                                margin
-                                        + (column * columnWidth);
+                        float x = margin + (column * columnWidth);
 
-                        // Cell border
                         content.addRect(
                                 x,
                                 y - rowHeight,
@@ -471,25 +367,14 @@ public void deletePdf(Long id, String guestId) throws IOException {
 
                         content.stroke();
 
-                        // Cell text
                         if (!value.isEmpty()) {
 
                             content.beginText();
 
-                            // First row = bold
                             if (row.getRowNum() == 0) {
-
-                                content.setFont(
-                                        boldFont,
-                                        fontSize
-                                );
-
+                                content.setFont(boldFont, fontSize);
                             } else {
-
-                                content.setFont(
-                                        font,
-                                        fontSize
-                                );
+                                content.setFont(font, fontSize);
                             }
 
                             content.newLineAtOffset(
@@ -498,7 +383,6 @@ public void deletePdf(Long id, String guestId) throws IOException {
                             );
 
                             content.showText(value);
-
                             content.endText();
                         }
                     }
@@ -509,11 +393,9 @@ public void deletePdf(Long id, String guestId) throws IOException {
                 content.close();
             }
 
-            // Save PDF into memory
             document.save(output);
 
-            byte[] pdfBytes =
-                    output.toByteArray();
+            byte[] pdfBytes = output.toByteArray();
 
             System.out.println("=================================");
             System.out.println("EXCEL TO PDF SUCCESS");
@@ -536,13 +418,11 @@ public void deletePdf(Long id, String guestId) throws IOException {
             }
 
             throw new IOException(
-                    "Excel conversion failed: "
-                            + e.getMessage(),
+                    "Excel conversion failed: " + e.getMessage(),
                     e
             );
         }
     }
-
 
     // =========================================================
     // 6. CLEAN TEXT FOR PDF
@@ -554,18 +434,12 @@ public void deletePdf(Long id, String guestId) throws IOException {
             return "";
         }
 
-        // PDFBox Helvetica cannot handle all Unicode
-        // characters, so replace unsupported characters.
-
         return text
                 .replace("\n", " ")
                 .replace("\r", " ")
                 .replace("\t", " ")
                 .replace("\u0000", "")
-                .replaceAll(
-                        "[^\\x20-\\x7E]",
-                        "?"
-                )
+                .replaceAll("[^\\x20-\\x7E]", "?")
                 .trim();
     }
 }
