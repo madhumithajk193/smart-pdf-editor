@@ -1625,140 +1625,152 @@ public ResponseEntity<?> addWatermark(
         }
 
     }
-    @PostMapping("/find-replace/{id}")
-    public ResponseEntity<?> findAndReplacePdf(
-            @PathVariable("id") Long id,
-            @RequestParam("searchText") String searchText,
-            @RequestParam("replaceText") String replaceText,
-            @RequestParam("outputFileName") String outputFileName) {
+@PostMapping("/find-replace/{id}")
+public ResponseEntity<?> findAndReplacePdf(
+        @PathVariable("id") Long id,
+        @RequestParam("searchText") String searchText,
+        @RequestParam("replaceText") String replaceText,
+        @RequestParam("outputFileName") String outputFileName) {
 
-        System.out.println("=================================");
-        System.out.println("FIND & REPLACE REQUEST");
-        System.out.println("PDF ID       : " + id);
-        System.out.println("Search Text  : " + searchText);
-        System.out.println("Replace Text : " + replaceText);
-        System.out.println("Output File  : " + outputFileName);
-        System.out.println("=================================");
+    Path inputPath = null;
+    Path resultPath = null;
 
-        try {
+    try {
 
-            if (searchText == null || searchText.isBlank()) {
-                return ResponseEntity.badRequest().body(
-                        Map.of(
-                                "success", false,
-                                "message", "Search text cannot be empty"
-                        )
-                );
-            }
-            searchText = searchText.trim();
-            replaceText = replaceText == null ? "" : replaceText.trim();
-            outputFileName = outputFileName == null
-                    ? "find-replace-result.pdf"
-                    : outputFileName.trim();
-
-            if (replaceText == null) {
-                replaceText = "";
-            }
-
-            if (outputFileName == null || outputFileName.isBlank()) {
-                outputFileName = "find-replace-result.pdf";
-            }
-
-            if (!outputFileName.toLowerCase().endsWith(".pdf")) {
-                outputFileName += ".pdf";
-            }
-
-            PdfFile pdf = pdfService.getPdfById(id, getCurrentGuestId());
-
-            if (pdf == null) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
-                        Map.of(
-                                "success", false,
-                                "message", "PDF not found"
-                        )
-                );
-            }
-
-            if (pdf.getFilePath() == null ||
-                    pdf.getFilePath().isBlank()) {
-
-                return ResponseEntity.badRequest().body(
-                        Map.of(
-                                "success", false,
-                                "message", "PDF file path is missing"
-                        )
-                );
-            }
-
-            Path inputPath = Paths.get(pdf.getFilePath());
-
-            if (!Files.exists(inputPath)) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
-                        Map.of(
-                                "success", false,
-                                "message",
-                                "PDF file does not exist: " + inputPath
-                        )
-                );
-            }
-
-            System.out.println("Input PDF: " + inputPath);
-            System.out.println("Starting Find & Replace...");
-
-            String resultPath =
-                    pdfFindReplaceService.findAndReplace(
-                            pdf.getFilePath(),
-                            searchText,
-                            replaceText,
-                            outputFileName
-                    );
-
-            System.out.println("Result: " + resultPath);
-
-            if (resultPath == null || resultPath.isBlank()) {
-                return ResponseEntity.status(
-                        HttpStatus.INTERNAL_SERVER_ERROR
-                ).body(
-                        Map.of(
-                                "success", false,
-                                "message",
-                                "Find & Replace returned an empty path"
-                        )
-                );
-            }
-
-            Path resultFile = Paths.get(resultPath);
-
-            return ResponseEntity.ok(
-                    Map.of(
-                            "success", true,
-                            "message",
-                            "Find & Replace completed successfully",
-                            "outputPath",
-                            resultPath,
-                            "fileName",
-                            resultFile.getFileName().toString()
-                    )
-            );
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity.status(
-                    HttpStatus.INTERNAL_SERVER_ERROR
-            ).body(
-                    Map.of(
-                            "success", false,
-                            "message", "Find & Replace failed",
-                            "error",
-                            e.getMessage() == null
-                                    ? "Unknown error"
-                                    : e.getMessage()
-                    )
+        // 1. Validate input
+        if (searchText == null || searchText.isBlank()) {
+            return ResponseEntity.badRequest().body(
+                    Map.of("success", false,
+                           "message", "Search text cannot be empty")
             );
         }
+
+        searchText = searchText.trim();
+        replaceText = replaceText == null ? "" : replaceText.trim();
+
+        if (outputFileName == null || outputFileName.isBlank()) {
+            outputFileName = "find-replace-result.pdf";
+        }
+
+        outputFileName = Paths.get(outputFileName)
+                .getFileName().toString();
+
+        if (!outputFileName.toLowerCase().endsWith(".pdf")) {
+            outputFileName += ".pdf";
+        }
+
+        // 2. Get current guest PDF
+        String guestId = getCurrentGuestId();
+
+        PdfFile originalPdf = pdfService.getPdfById(id, guestId);
+
+        if (originalPdf == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
+                    Map.of("success", false,
+                           "message", "PDF not found")
+            );
+        }
+
+        String originalObjectKey = originalPdf.getFilePath();
+
+        if (originalObjectKey == null || originalObjectKey.isBlank()) {
+            throw new IllegalArgumentException(
+                    "PDF storage key is missing"
+            );
+        }
+
+        // 3. Download original PDF from Backblaze B2
+        inputPath = backblazeStorageService.downloadFile(
+                originalObjectKey
+        );
+
+        if (inputPath == null || !Files.exists(inputPath)) {
+            throw new IOException("Could not download original PDF");
+        }
+
+        // 4. Run existing PDFBox Find & Replace logic
+        String generatedPath = pdfFindReplaceService.findAndReplace(
+                inputPath.toString(),
+                searchText,
+                replaceText,
+                outputFileName
+        );
+
+        if (generatedPath == null || generatedPath.isBlank()) {
+            throw new IOException("Generated PDF path is empty");
+        }
+
+        resultPath = Paths.get(generatedPath);
+
+        if (!Files.exists(resultPath)) {
+            throw new IOException("Generated PDF does not exist");
+        }
+
+        // 5. Upload generated PDF to Backblaze B2
+        String newObjectKey =
+                "find-replace/" + UUID.randomUUID() + "_" + outputFileName;
+
+        backblazeStorageService.uploadPath(
+                resultPath,
+                newObjectKey
+        );
+
+        // 6. Save new PDF record in MySQL
+        PdfFile newPdf = new PdfFile();
+
+        newPdf.setFileName(outputFileName);
+        newPdf.setFilePath(newObjectKey);
+        newPdf.setFileSize(Files.size(resultPath));
+        newPdf.setGuestId(guestId);
+
+        PdfFile savedPdf = pdfRepository.save(newPdf);
+
+        // 7. Return result
+        return ResponseEntity.ok(
+                Map.of(
+                        "success", true,
+                        "message", "Find & Replace completed successfully",
+                        "pdfId", savedPdf.getId(),
+                        "fileName", savedPdf.getFileName(),
+                        "downloadUrl",
+                        "/api/pdfs/download-file/" +
+                                savedPdf.getFileName()
+                )
+        );
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity.status(
+                HttpStatus.INTERNAL_SERVER_ERROR
+        ).body(
+                Map.of(
+                        "success", false,
+                        "message", "Find & Replace failed",
+                        "error", e.getMessage() == null
+                                ? "Unknown error"
+                                : e.getMessage()
+                )
+        );
+
+    } finally {
+
+        // 8. Clean temporary files
+        try {
+            if (inputPath != null) {
+                Files.deleteIfExists(inputPath);
+            }
+
+            if (resultPath != null) {
+                Files.deleteIfExists(resultPath);
+            }
+        } catch (IOException cleanupError) {
+            cleanupError.printStackTrace();
+        }
     }
+}
+
     @PostMapping("/form-fields/{pdfId}")
     public ResponseEntity<?> createFormField(
             @PathVariable Long pdfId,
