@@ -1,6 +1,10 @@
+
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:8080";
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
@@ -14,8 +18,11 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
 
-    // Store generated PDF name
     const [resultFileName, setResultFileName] = useState("");
+
+    // =====================================================
+    // FIND AND REPLACE
+    // =====================================================
 
     const handleFindReplace = async () => {
 
@@ -44,44 +51,28 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
             const params = new URLSearchParams();
 
-            params.append(
-                "searchText",
-                searchText.trim()
-            );
-
-            params.append(
-                "replaceText",
-                replaceText.trim()
-            );
-
-            params.append(
-                "outputFileName",
-                outputFileName.trim()
-            );
+            params.append("searchText", searchText.trim());
+            params.append("replaceText", replaceText.trim());
+            params.append("outputFileName", outputFileName.trim());
 
             const url =
-                `${API_BASE_URL}/api/pdfs/find-replace/${selectedPdf}?${params.toString()}`;
+                `${API_BASE_URL}/api/pdfs/find-replace/${encodeURIComponent(selectedPdf)}?${params.toString()}`;
 
-            console.log(
-                "Find & Replace URL:",
-                url
-            );
+            console.log("Find & Replace URL:", url);
 
             const response = await fetch(url, {
-                method: "POST"
+                method: "POST",
+                credentials: "include"
             });
 
-            const text = await response.text();
+            const responseText = await response.text();
 
-            console.log(
-                "Backend response:",
-                text
-            );
+            console.log("Backend response:", responseText);
 
             let result = null;
 
             try {
-                result = JSON.parse(text);
+                result = JSON.parse(responseText);
             } catch {
                 result = null;
             }
@@ -91,32 +82,23 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                 throw new Error(
                     result?.message ||
                     result?.error ||
-                    text ||
+                    responseText ||
                     "Find & Replace failed"
                 );
             }
-
-            // ---------------------------------------------
-            // SUCCESS
-            // ---------------------------------------------
 
             const generatedFileName =
                 result?.fileName ||
                 outputFileName.trim();
 
-            setResultFileName(
-                generatedFileName
-            );
+            setResultFileName(generatedFileName);
 
             setMessage(
                 result?.message ||
                 "Find & Replace completed successfully!"
             );
 
-            console.log(
-                "Generated PDF:",
-                generatedFileName
-            );
+            console.log("Generated PDF:", generatedFileName);
 
             if (onSuccess) {
                 onSuccess();
@@ -124,10 +106,7 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
         } catch (err) {
 
-            console.error(
-                "Find & Replace error:",
-                err
-            );
+            console.error("Find & Replace error:", err);
 
             setError(
                 err.message ||
@@ -140,7 +119,6 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
         }
     };
 
-
     // =====================================================
     // DOWNLOAD GENERATED PDF
     // =====================================================
@@ -152,22 +130,14 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
         }
 
         const downloadUrl =
-            `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(
-                resultFileName
-            )}`;
+            `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(resultFileName)}`;
 
-        console.log(
-            "Downloading:",
-            downloadUrl
-        );
+        console.log("Downloading:", downloadUrl);
 
-        const link =
-            document.createElement("a");
+        const link = document.createElement("a");
 
         link.href = downloadUrl;
-
-        link.download =
-            resultFileName;
+        link.download = resultFileName;
 
         document.body.appendChild(link);
 
@@ -175,7 +145,6 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
         document.body.removeChild(link);
     };
-
 
     // =====================================================
     // BACK TO HOME
@@ -188,13 +157,12 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
         }
     };
 
+    // =====================================================
+    // UI
+    // =====================================================
 
     return (
         <div className="featurePage">
-
-            {/* =========================================
-                HEADER
-            ========================================= */}
 
             <div className="featureHeader">
 
@@ -209,11 +177,6 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
             </div>
 
-
-            {/* =========================================
-                MAIN CARD
-            ========================================= */}
-
             <div className="featureCard">
 
                 <h2>
@@ -225,10 +188,7 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                     and provide the replacement text.
                 </p>
 
-
-                {/* =====================================
-                    SELECT PDF
-                ===================================== */}
+                {/* SELECT PDF */}
 
                 <div className="formGroup">
 
@@ -239,9 +199,7 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                     <select
                         value={selectedPdf}
                         onChange={(e) =>
-                            setSelectedPdf(
-                                e.target.value
-                            )
+                            setSelectedPdf(e.target.value)
                         }
                     >
 
@@ -264,10 +222,7 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
                 </div>
 
-
-                {/* =====================================
-                    FIND TEXT
-                ===================================== */}
+                {/* FIND TEXT */}
 
                 <div className="formGroup">
 
@@ -279,19 +234,14 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                         type="text"
                         value={searchText}
                         onChange={(e) =>
-                            setSearchText(
-                                e.target.value
-                            )
+                            setSearchText(e.target.value)
                         }
                         placeholder="Enter text to find"
                     />
 
                 </div>
 
-
-                {/* =====================================
-                    REPLACE TEXT
-                ===================================== */}
+                {/* REPLACE TEXT */}
 
                 <div className="formGroup">
 
@@ -303,19 +253,14 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                         type="text"
                         value={replaceText}
                         onChange={(e) =>
-                            setReplaceText(
-                                e.target.value
-                            )
+                            setReplaceText(e.target.value)
                         }
                         placeholder="Enter replacement text"
                     />
 
                 </div>
 
-
-                {/* =====================================
-                    OUTPUT FILE
-                ===================================== */}
+                {/* OUTPUT FILE NAME */}
 
                 <div className="formGroup">
 
@@ -327,49 +272,34 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                         type="text"
                         value={outputFileName}
                         onChange={(e) =>
-                            setOutputFileName(
-                                e.target.value
-                            )
+                            setOutputFileName(e.target.value)
                         }
                         placeholder="find-replace-result.pdf"
                     />
 
                 </div>
 
-
-                {/* =====================================
-                    ERROR
-                ===================================== */}
+                {/* ERROR MESSAGE */}
 
                 {error && (
 
                     <div className="errorMessage">
-
                         ❌ {error}
-
                     </div>
 
                 )}
 
-
-                {/* =====================================
-                    SUCCESS
-                ===================================== */}
+                {/* SUCCESS MESSAGE */}
 
                 {message && (
 
                     <div className="successMessage">
-
                         ✅ {message}
-
                     </div>
 
                 )}
 
-
-                {/* =====================================
-                    FIND & REPLACE BUTTON
-                ===================================== */}
+                {/* FIND AND REPLACE BUTTON */}
 
                 <button
                     className="primaryButton"
@@ -383,10 +313,7 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
 
                 </button>
 
-
-                {/* =====================================
-                    DOWNLOAD BUTTON
-                ===================================== */}
+                {/* DOWNLOAD BUTTON */}
 
                 {resultFileName && (
 
@@ -396,23 +323,16 @@ function FindReplace({ pdfList = [], onSuccess, onBackHome }) {
                             className="downloadButton"
                             onClick={handleDownload}
                         >
-
                             ⬇️ Download Result PDF
-
                         </button>
 
                         <p className="resultFileName">
-
                             📄 {resultFileName}
-
                         </p>
 
                     </div>
 
                 )}
-
-
-
 
             </div>
 
