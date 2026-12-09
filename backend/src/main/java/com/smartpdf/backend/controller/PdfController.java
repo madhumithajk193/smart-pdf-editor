@@ -1,5 +1,5 @@
 package com.smartpdf.backend.controller;
-
+import java.util.UUID;
 import com.smartpdf.backend.entity.PdfFile;
 import com.smartpdf.backend.repository.PdfRepository;
 import com.smartpdf.backend.service.*;
@@ -35,6 +35,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import com.smartpdf.backend.security.GuestIdentityFilter;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import com.smartpdf.backend.service.BackblazeStorageService;
 import org.springframework.http.ContentDisposition;
 @RestController
 @RequestMapping("/api/pdfs")
@@ -115,6 +116,8 @@ private ObjectMapper objectMapper;
     private PdfBookmarkService pdfBookmarkService;
 @Autowired
 private BackblazeStorageService storageService;
+    @Autowired
+private BackblazeStorageService backblazeStorageService;
     //upload
   @PostMapping(
           value = "/upload",
