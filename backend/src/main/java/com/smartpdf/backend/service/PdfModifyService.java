@@ -3,18 +3,21 @@ package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
 import com.smartpdf.backend.repository.PdfRepository;
+
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class PdfModifyService {
@@ -22,11 +25,13 @@ public class PdfModifyService {
     private final PdfRepository pdfRepository;
     private final BackblazeStorageService storageService;
 
-    private final Path uploadDir = Paths.get("uploads");
+    private final Path uploadDir =
+            Paths.get("uploads").toAbsolutePath().normalize();
 
     public PdfModifyService(
             PdfRepository pdfRepository,
             BackblazeStorageService storageService) {
+
         this.pdfRepository = pdfRepository;
         this.storageService = storageService;
     }
@@ -41,26 +46,28 @@ public class PdfModifyService {
             float fontSize,
             String outputFileName) throws IOException {
 
-        // Validate guest identity
         if (guestId == null || guestId.isBlank()) {
             throw new IOException("Guest identity is missing.");
         }
-
-        // Only allow the guest to access their own PDF
-        PdfFile pdfFile = pdfRepository
-                .findByIdAndGuestId(id, guestId)
-                .orElseThrow(() -> new IOException(
-                        "PDF not found or you do not have permission to access it."
-                ));
 
         if (text == null || text.isBlank()) {
             throw new IOException("Text cannot be empty.");
         }
 
-        // Sanitize output filename
+        if (pageNumber < 1) {
+            throw new IOException("Invalid page number.");
+        }
+
         if (outputFileName == null || outputFileName.isBlank()) {
             throw new IOException("Output filename is required.");
         }
+
+        // Find the original PDF belonging to this guest.
+        PdfFile originalPdf = pdfRepository
+                .findByIdAndGuestId(id, guestId)
+                .orElseThrow(() -> new IOException(
+                        "PDF not found or access denied."
+                ));
 
         String safeFileName = Paths.get(outputFileName)
                 .getFileName()
@@ -73,41 +80,46 @@ public class PdfModifyService {
 
         Files.createDirectories(uploadDir);
 
-        Path outputPath = uploadDir.resolve(safeFileName).normalize();
+        Path outputPath = uploadDir.resolve(
+                UUID.randomUUID() + "_" + safeFileName
+        ).normalize();
 
-        if (!outputPath.startsWith(uploadDir.toAbsolutePath().normalize())
-                && !outputPath.startsWith(uploadDir.normalize())) {
-            throw new IOException("Invalid output filename.");
-        }
+        Path inputPath = null;
+        Path temporaryInput = null;
 
-        // Download source PDF from B2, or use an existing local file
-        Path inputPath;
-        Path temporaryFile = null;
+        String objectKey = "edited/" + UUID.randomUUID()
+                + "_" + safeFileName;
+
+        boolean uploaded = false;
 
         try {
-            Path possibleLocalPath = Paths.get(pdfFile.getFilePath());
+
+            // Download original PDF from B2 if it is not local.
+            Path possibleLocalPath = Paths.get(
+                    originalPdf.getFilePath()
+            );
 
             if (Files.isRegularFile(possibleLocalPath)) {
                 inputPath = possibleLocalPath;
             } else {
-                temporaryFile = storageService.downloadFile(
-                        pdfFile.getFilePath()
+                temporaryInput = storageService.downloadFile(
+                        originalPdf.getFilePath()
                 );
-                inputPath = temporaryFile;
+                inputPath = temporaryInput;
             }
 
-            try (PDDocument document = Loader.loadPDF(inputPath.toFile())) {
+            // Load and edit the existing PDF.
+            try (PDDocument document =
+                         Loader.loadPDF(inputPath.toFile())) {
 
-                if (pageNumber < 1
-                        || pageNumber > document.getNumberOfPages()) {
+                if (pageNumber > document.getNumberOfPages()) {
                     throw new IOException(
-                            "Invalid page number. PDF has "
+                            "Invalid page number. This PDF contains "
                                     + document.getNumberOfPages()
                                     + " pages."
                     );
                 }
 
-                // Keep font size within a reasonable range
                 if (fontSize < 1) {
                     fontSize = 12;
                 }
@@ -141,6 +153,7 @@ public class PdfModifyService {
                     String[] lines = text.split("\\r?\\n");
 
                     for (int i = 0; i < lines.length; i++) {
+
                         contentStream.showText(lines[i]);
 
                         if (i < lines.length - 1) {
@@ -157,13 +170,53 @@ public class PdfModifyService {
                 document.save(outputPath.toFile());
             }
 
-            return outputPath.toAbsolutePath().toString();
+            // Upload the edited PDF to Backblaze B2.
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
+
+            // Save a new database record for the edited PDF.
+            PdfFile editedPdf = new PdfFile();
+
+            editedPdf.setFileName(safeFileName);
+            editedPdf.setFilePath(objectKey);
+            editedPdf.setFileSize(Files.size(outputPath));
+            editedPdf.setGuestId(guestId);
+
+            pdfRepository.save(editedPdf);
+
+            // Return the filename used by the download endpoint.
+            return safeFileName;
+
+        } catch (Exception e) {
+
+            // Remove uploaded object if database saving or later
+            // processing fails.
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
+
+            throw new IOException(
+                    "Unable to edit and save PDF: " + e.getMessage(),
+                    e
+            );
 
         } finally {
-            // Remove the temporary B2 download
-            if (temporaryFile != null) {
-                Files.deleteIfExists(temporaryFile);
+
+            // Remove temporary downloaded source.
+            if (temporaryInput != null) {
+                Files.deleteIfExists(temporaryInput);
             }
+
+            // Remove local edited copy after uploading to B2.
+            Files.deleteIfExists(outputPath);
         }
     }
 }
