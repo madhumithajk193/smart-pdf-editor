@@ -1,122 +1,80 @@
-package com.smartpdf.backend.controller;
 
-import com.smartpdf.backend.service.PdfCropService;
+@PostMapping("/crop/{pdfId}")
+public ResponseEntity<?> cropPdf(
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+        @PathVariable Long pdfId,
 
-import java.nio.file.Paths;
-import java.util.Map;
+        @RequestParam Integer pageNumber,
 
-@RestController
-@RequestMapping("/api/pdfs")
-@CrossOrigin(origins = "*")
-public class PdfCropController {
+        @RequestParam(required = false, defaultValue = "0")
+        Float x,
 
-    @Autowired
-    private PdfCropService pdfCropService;
+        @RequestParam(required = false, defaultValue = "0")
+        Float y,
 
+        @RequestParam Float width,
 
-    // ============================================================
-    // CROP PDF
-    // ============================================================
+        @RequestParam Float height,
 
-    @PostMapping("/crop/{pdfId}")
-    public ResponseEntity<?> cropPdf(
+        @RequestParam(
+                value = "outputFileName",
+                required = false
+        )
+        String outputFileName,
 
-            @PathVariable Long pdfId,
+        HttpServletRequest request
 
-            @RequestParam Integer pageNumber,
+) {
 
-            @RequestParam(required = false, defaultValue = "0")
-            Float x,
+    try {
 
-            @RequestParam(required = false, defaultValue = "0")
-            Float y,
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            @RequestParam Float width,
-
-            @RequestParam Float height,
-
-            @RequestParam(
-                    value = "outputFileName",
-                    required = false
-            )
-            String outputFileName
-
-    ) {
-
-        try {
-
-            // ----------------------------------------------------
-            // Call service
-            // ----------------------------------------------------
-
-            String savedPath =
-                    pdfCropService.cropPdf(
-                            pdfId,
-                            pageNumber,
-                            x,
-                            y,
-                            width,
-                            height,
-                            outputFileName
-                    );
-
-
-            // ----------------------------------------------------
-            // Get generated filename
-            // ----------------------------------------------------
-
-            String fileName =
-                    Paths.get(savedPath)
-                            .getFileName()
-                            .toString();
-
-
-            // ----------------------------------------------------
-            // Success response
-            // ----------------------------------------------------
-
-            return ResponseEntity.ok(
-                    Map.of(
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
                             "message",
-                            "PDF cropped successfully",
-
-                            "fileName",
-                            fileName,
-
-                            "downloadUrl",
-                            "/api/pdfs/download-file/"
-                                    + fileName
-                    )
-            );
-
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-
-            // ----------------------------------------------------
-            // Error response
-            // ----------------------------------------------------
-
-            return ResponseEntity
-                    .status(HttpStatus.BAD_REQUEST)
-                    .body(
-                            Map.of(
-                                    "message",
-                                    "Error cropping PDF",
-
-                                    "error",
-                                    e.getMessage() != null
-                                            ? e.getMessage()
-                                            : "Unknown error"
-                            )
-                    );
+                            "Guest identity is missing"
+                    ));
         }
+
+        String savedFileName = pdfCropService.cropPdf(
+                pdfId,
+                guestId,
+                pageNumber,
+                x,
+                y,
+                width,
+                height,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message",
+                        "PDF cropped successfully",
+                        "fileName",
+                        savedFileName
+                )
+        );
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .body(
+                        Map.of(
+                                "message",
+                                "Error cropping PDF",
+                                "error",
+                                e.getMessage() != null
+                                        ? e.getMessage()
+                                        : "Unknown error"
+                        )
+                );
     }
 }
