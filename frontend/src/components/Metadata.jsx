@@ -1,54 +1,137 @@
 
-import { useState } from "react";
+import React, { useState } from "react";
+
+// ============================================================
+// BACKEND API URL
+// ============================================================
 
 const API_BASE_URL = (
     import.meta.env.VITE_API_URL ||
     "https://smart-pdf-editor-backend.onrender.com"
 ).replace(/\/+$/, "");
 
-function Metadata({ pdfList = [], onMetadataSuccess }) {
+
+// ============================================================
+// METADATA COMPONENT
+// ============================================================
+
+function Metadata({
+    pdfList = [],
+    onSuccess,
+    onBackHome
+}) {
+
+    // ========================================================
+    // STATE
+    // ========================================================
 
     const [selectedPdf, setSelectedPdf] = useState("");
+
     const [title, setTitle] = useState("");
     const [author, setAuthor] = useState("");
     const [subject, setSubject] = useState("");
     const [keywords, setKeywords] = useState("");
 
-    const [outputFileName, setOutputFileName] =
-        useState("metadata_updated.pdf");
+    const [outputFileName, setOutputFileName] = useState("");
 
     const [loading, setLoading] = useState(false);
+
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
-    const [downloadFile, setDownloadFile] = useState("");
 
-    const editMetadata = async () => {
+    const [resultFileName, setResultFileName] = useState("");
+
+
+    // ========================================================
+    // SELECT PDF
+    // ========================================================
+
+    const handlePdfChange = (e) => {
+
+        setSelectedPdf(e.target.value);
 
         setMessage("");
         setError("");
-        setDownloadFile("");
+        setResultFileName("");
+
+    };
+
+
+    // ========================================================
+    // EDIT PDF METADATA
+    // ========================================================
+
+    const handleEditMetadata = async (e) => {
+
+        e.preventDefault();
+
+        setMessage("");
+        setError("");
+        setResultFileName("");
+
+        // ----------------------------------------------------
+        // VALIDATION
+        // ----------------------------------------------------
 
         if (!selectedPdf) {
+
             setError("Please select a PDF.");
+
             return;
         }
 
-        if (!outputFileName.trim()) {
-            setError("Please enter an output file name.");
+        if (
+            !title.trim() &&
+            !author.trim() &&
+            !subject.trim() &&
+            !keywords.trim()
+        ) {
+
+            setError(
+                "Please enter at least one metadata field."
+            );
+
             return;
+        }
+
+        let finalFileName = outputFileName.trim();
+
+        if (!finalFileName) {
+
+            finalFileName = `metadata-edited-${Date.now()}.pdf`;
+
+        } else {
+
+            finalFileName = finalFileName
+                .split(/[\\/]/)
+                .pop();
+
+            if (!finalFileName.toLowerCase().endsWith(".pdf")) {
+                finalFileName += ".pdf";
+            }
+
         }
 
         setLoading(true);
 
         try {
 
-            const formData = new URLSearchParams();
+            // ------------------------------------------------
+            // CREATE REQUEST PARAMETERS
+            // ------------------------------------------------
 
-            formData.append("title", title);
-            formData.append("author", author);
-            formData.append("subject", subject);
-            formData.append("keywords", keywords);
-            formData.append("outputFileName", outputFileName);
+            const params = new URLSearchParams();
+
+            params.append("title", title.trim());
+            params.append("author", author.trim());
+            params.append("subject", subject.trim());
+            params.append("keywords", keywords.trim());
+            params.append("outputFileName", finalFileName);
+
+
+            // ------------------------------------------------
+            // SEND REQUEST TO BACKEND
+            // ------------------------------------------------
 
             const response = await fetch(
                 `${API_BASE_URL}/api/pdfs/metadata/${selectedPdf}`,
@@ -59,34 +142,99 @@ function Metadata({ pdfList = [], onMetadataSuccess }) {
                         "Content-Type":
                             "application/x-www-form-urlencoded"
                     },
-                    body: formData
+                    body: params.toString()
                 }
             );
 
-            const result = await response.text();
+
+            const responseText = await response.text();
 
             if (!response.ok) {
+
+                let errorMessage = responseText;
+
+                try {
+
+                    const errorData = JSON.parse(responseText);
+
+                    errorMessage =
+                        errorData.message ||
+                        errorData.error ||
+                        responseText;
+
+                } catch {
+                    // Keep the original response text.
+                }
+
                 throw new Error(
-                    result || `Server error: ${response.status}`
+                    errorMessage ||
+                    "Unable to edit PDF metadata."
                 );
             }
 
-            // Backend returns the saved filename.
-            const savedFileName = result.trim();
 
-            setDownloadFile(savedFileName);
-            setMessage("PDF metadata updated successfully!");
+            // ------------------------------------------------
+            // GET GENERATED FILE NAME
+            // ------------------------------------------------
 
-            if (onMetadataSuccess) {
-                onMetadataSuccess();
+            let generatedFileName = responseText.trim();
+
+            try {
+
+                const result = JSON.parse(responseText);
+
+                generatedFileName =
+                    result.fileName ||
+                    result.fileName ||
+                    result.message ||
+                    generatedFileName;
+
+            } catch {
+                // Backend may return the filename as plain text.
+            }
+
+            // Remove surrounding quotes if the response is a
+            // JSON string rather than a JSON object.
+            if (
+                generatedFileName.startsWith('"') &&
+                generatedFileName.endsWith('"')
+            ) {
+                generatedFileName = JSON.parse(generatedFileName);
+            }
+
+            if (!generatedFileName) {
+
+                throw new Error(
+                    "The backend did not return the generated PDF filename."
+                );
+
+            }
+
+
+            // ------------------------------------------------
+            // SUCCESS
+            // ------------------------------------------------
+
+            setResultFileName(generatedFileName);
+
+            setMessage(
+                "PDF metadata updated successfully!"
+            );
+
+            if (onSuccess) {
+                onSuccess();
             }
 
         } catch (err) {
 
-            console.error("Metadata error:", err);
+            console.error(
+                "Metadata editing error:",
+                err
+            );
 
             setError(
-                err.message || "Error editing PDF metadata."
+                err.message ||
+                "Failed to edit PDF metadata."
             );
 
         } finally {
@@ -96,190 +244,337 @@ function Metadata({ pdfList = [], onMetadataSuccess }) {
         }
     };
 
-    const downloadUrl = downloadFile
-        ? `${API_BASE_URL}/api/pdfs/download-merged/${encodeURIComponent(downloadFile)}`
-        : "";
+
+    // ========================================================
+    // DOWNLOAD EDITED PDF
+    // ========================================================
+
+    const handleDownload = () => {
+
+        if (!resultFileName) {
+            return;
+        }
+
+        const downloadUrl =
+            `${API_BASE_URL}/api/pdfs/download-merged/${encodeURIComponent(
+                resultFileName
+            )}`;
+
+        const link = document.createElement("a");
+
+        link.href = downloadUrl;
+        link.download = resultFileName;
+
+        document.body.appendChild(link);
+
+        link.click();
+
+        document.body.removeChild(link);
+
+    };
+
+
+    // ========================================================
+    // BACK HOME
+    // ========================================================
+
+    const handleBackHome = () => {
+
+        if (onBackHome) {
+            onBackHome();
+        }
+
+    };
+
+
+    // ========================================================
+    // RENDER
+    // ========================================================
 
     return (
 
-        <div className="featureContainer">
+        <div className="featurePage">
+
+            {/* =================================================
+                HEADER
+            ================================================= */}
 
             <div className="featureHeader">
 
-                <h1>📝 Edit PDF Metadata</h1>
+                <h1>
+                    📝 Edit PDF Metadata
+                </h1>
 
                 <p>
                     Update the title, author, subject and
-                    keywords of your PDF.
+                    keywords of your PDF document.
                 </p>
 
             </div>
 
-            {/* PDF Selection */}
 
-            <div className="formGroup">
+            {/* =================================================
+                MAIN CARD
+            ================================================= */}
 
-                <label>📄 Select PDF</label>
+            <div className="featureCard">
 
-                <select
-                    value={selectedPdf}
-                    onChange={(e) => setSelectedPdf(e.target.value)}
-                    disabled={loading}
-                >
+                <form onSubmit={handleEditMetadata}>
 
-                    <option value="">
-                        -- Select a PDF --
-                    </option>
+                    {/* =========================================
+                        SELECT PDF
+                    ========================================= */}
 
-                    {pdfList.map((pdf) => (
+                    <div className="formGroup">
 
-                        <option
-                            key={pdf.id}
-                            value={pdf.id}
+                        <label>
+                            Select PDF
+                        </label>
+
+                        <select
+                            value={selectedPdf}
+                            onChange={handlePdfChange}
                         >
-                            {pdf.fileName}
-                        </option>
 
-                    ))}
+                            <option value="">
+                                -- Select PDF --
+                            </option>
 
-                </select>
+                            {pdfList.map((pdf) => (
 
-            </div>
+                                <option
+                                    key={pdf.id}
+                                    value={pdf.id}
+                                >
+                                    {pdf.fileName}
+                                </option>
 
-            {/* Title */}
+                            ))}
 
-            <div className="formGroup">
+                        </select>
 
-                <label>📌 Title</label>
+                    </div>
 
-                <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Enter PDF title"
-                    disabled={loading}
-                />
 
-            </div>
+                    {/* =========================================
+                        TITLE
+                    ========================================= */}
 
-            {/* Author */}
+                    <div className="formGroup">
 
-            <div className="formGroup">
+                        <label>
+                            PDF Title
+                        </label>
 
-                <label>👤 Author</label>
+                        <input
+                            type="text"
+                            placeholder="Enter PDF title"
+                            value={title}
+                            onChange={(e) =>
+                                setTitle(e.target.value)
+                            }
+                        />
 
-                <input
-                    type="text"
-                    value={author}
-                    onChange={(e) => setAuthor(e.target.value)}
-                    placeholder="Enter author name"
-                    disabled={loading}
-                />
+                    </div>
 
-            </div>
 
-            {/* Subject */}
+                    {/* =========================================
+                        AUTHOR
+                    ========================================= */}
 
-            <div className="formGroup">
+                    <div className="formGroup">
 
-                <label>📚 Subject</label>
+                        <label>
+                            Author
+                        </label>
 
-                <input
-                    type="text"
-                    value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
-                    placeholder="Enter PDF subject"
-                    disabled={loading}
-                />
+                        <input
+                            type="text"
+                            placeholder="Enter author name"
+                            value={author}
+                            onChange={(e) =>
+                                setAuthor(e.target.value)
+                            }
+                        />
 
-            </div>
+                    </div>
 
-            {/* Keywords */}
 
-            <div className="formGroup">
+                    {/* =========================================
+                        SUBJECT
+                    ========================================= */}
 
-                <label>🔑 Keywords</label>
+                    <div className="formGroup">
 
-                <input
-                    type="text"
-                    value={keywords}
-                    onChange={(e) => setKeywords(e.target.value)}
-                    placeholder="Example: PDF, document, project"
-                    disabled={loading}
-                />
+                        <label>
+                            Subject
+                        </label>
 
-            </div>
+                        <input
+                            type="text"
+                            placeholder="Enter PDF subject"
+                            value={subject}
+                            onChange={(e) =>
+                                setSubject(e.target.value)
+                            }
+                        />
 
-            {/* Output Filename */}
+                    </div>
 
-            <div className="formGroup">
 
-                <label>💾 Output File Name</label>
+                    {/* =========================================
+                        KEYWORDS
+                    ========================================= */}
 
-                <input
-                    type="text"
-                    value={outputFileName}
-                    onChange={(e) => setOutputFileName(e.target.value)}
-                    placeholder="metadata_updated.pdf"
-                    disabled={loading}
-                />
+                    <div className="formGroup">
 
-            </div>
+                        <label>
+                            Keywords
+                        </label>
 
-            {/* Update Button */}
+                        <input
+                            type="text"
+                            placeholder="Enter keywords separated by commas"
+                            value={keywords}
+                            onChange={(e) =>
+                                setKeywords(e.target.value)
+                            }
+                        />
 
-            <button
-                className="primaryButton"
-                onClick={editMetadata}
-                disabled={loading}
-            >
+                    </div>
 
-                {loading
-                    ? "📝 Updating Metadata..."
-                    : "📝 Update PDF Metadata"
-                }
 
-            </button>
+                    {/* =========================================
+                        OUTPUT FILE NAME
+                    ========================================= */}
 
-            {/* Success */}
+                    <div className="formGroup">
 
-            {message && (
+                        <label>
+                            Output PDF File Name
+                        </label>
 
-                <div className="successMessage">
+                        <input
+                            type="text"
+                            placeholder="metadata-edited.pdf"
+                            value={outputFileName}
+                            onChange={(e) =>
+                                setOutputFileName(e.target.value)
+                            }
+                        />
 
-                    ✅ {message}
+                        <small>
+                            Leave empty to generate a filename automatically.
+                        </small>
 
-                    {downloadFile && (
+                    </div>
 
-                        <div style={{ marginTop: "15px" }}>
 
-                            <a
-                                href={downloadUrl}
-                                className="downloadButton"
-                            >
-                                ⬇️ Download Updated PDF
-                            </a>
+                    {/* =========================================
+                        ERROR MESSAGE
+                    ========================================= */}
 
+                    {error && (
+
+                        <div className="errorMessage">
+                            ❌ {error}
                         </div>
 
                     )}
 
-                </div>
 
-            )}
+                    {/* =========================================
+                        SUCCESS MESSAGE
+                    ========================================= */}
 
-            {/* Error */}
+                    {message && (
 
-            {error && (
+                        <div className="successMessage">
+                            ✅ {message}
+                        </div>
 
-                <div className="errorMessage">
-                    ❌ {error}
-                </div>
+                    )}
 
-            )}
+
+                    {/* =========================================
+                        ACTION BUTTONS
+                    ========================================= */}
+
+                    <div
+                        style={{
+                            display: "flex",
+                            gap: "12px",
+                            flexWrap: "wrap",
+                            marginTop: "20px"
+                        }}
+                    >
+
+                        <button
+                            type="submit"
+                            className="primaryButton"
+                            disabled={loading}
+                        >
+
+                            {loading
+                                ? "⏳ Updating Metadata..."
+                                : "📝 Update Metadata"
+                            }
+
+                        </button>
+
+
+                        <button
+                            type="button"
+                            className="primaryButton"
+                            onClick={handleBackHome}
+                        >
+                            ← Back Home
+                        </button>
+
+                    </div>
+
+                </form>
+
+
+                {/* =============================================
+                    DOWNLOAD RESULT
+                ============================================= */}
+
+                {resultFileName && (
+
+                    <div
+                        className="resultActions"
+                        style={{
+                            marginTop: "25px"
+                        }}
+                    >
+
+                        <button
+                            type="button"
+                            className="downloadButton"
+                            onClick={handleDownload}
+                        >
+
+                            ⬇️ Download Edited PDF
+
+                        </button>
+
+                        <p className="resultFileName">
+
+                            📄 {resultFileName}
+
+                        </p>
+
+                    </div>
+
+                )}
+
+            </div>
 
         </div>
+
     );
+
 }
 
 export default Metadata;
