@@ -1,26 +1,32 @@
+
 import { useState } from "react";
 
-function Metadata({ pdfList, onMetadataSuccess }) {
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
+
+function Metadata({ pdfList = [], onMetadataSuccess }) {
 
     const [selectedPdf, setSelectedPdf] = useState("");
     const [title, setTitle] = useState("");
     const [author, setAuthor] = useState("");
     const [subject, setSubject] = useState("");
     const [keywords, setKeywords] = useState("");
+
     const [outputFileName, setOutputFileName] =
         useState("metadata_updated.pdf");
 
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
-    const [downloadReady, setDownloadReady] = useState(false);
-
+    const [downloadFile, setDownloadFile] = useState("");
 
     const editMetadata = async () => {
 
         setMessage("");
         setError("");
-        setDownloadReady(false);
+        setDownloadFile("");
 
         if (!selectedPdf) {
             setError("Please select a PDF.");
@@ -42,15 +48,13 @@ function Metadata({ pdfList, onMetadataSuccess }) {
             formData.append("author", author);
             formData.append("subject", subject);
             formData.append("keywords", keywords);
-            formData.append(
-                "outputFileName",
-                outputFileName
-            );
+            formData.append("outputFileName", outputFileName);
 
             const response = await fetch(
-                `http://localhost:8080/api/pdfs/metadata/${selectedPdf}`,
+                `${API_BASE_URL}/api/pdfs/metadata/${selectedPdf}`,
                 {
                     method: "POST",
+                    credentials: "include",
                     headers: {
                         "Content-Type":
                             "application/x-www-form-urlencoded"
@@ -62,11 +66,16 @@ function Metadata({ pdfList, onMetadataSuccess }) {
             const result = await response.text();
 
             if (!response.ok) {
-                throw new Error(result);
+                throw new Error(
+                    result || `Server error: ${response.status}`
+                );
             }
 
-            setMessage(result);
-            setDownloadReady(true);
+            // Backend returns the saved filename.
+            const savedFileName = result.trim();
+
+            setDownloadFile(savedFileName);
+            setMessage("PDF metadata updated successfully!");
 
             if (onMetadataSuccess) {
                 onMetadataSuccess();
@@ -74,14 +83,10 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
         } catch (err) {
 
-            console.error(
-                "Metadata error:",
-                err
-            );
+            console.error("Metadata error:", err);
 
             setError(
-                err.message ||
-                "Error editing PDF metadata."
+                err.message || "Error editing PDF metadata."
             );
 
         } finally {
@@ -91,6 +96,9 @@ function Metadata({ pdfList, onMetadataSuccess }) {
         }
     };
 
+    const downloadUrl = downloadFile
+        ? `${API_BASE_URL}/api/pdfs/download-merged/${encodeURIComponent(downloadFile)}`
+        : "";
 
     return (
 
@@ -98,9 +106,7 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
             <div className="featureHeader">
 
-                <h1>
-                    📝 Edit PDF Metadata
-                </h1>
+                <h1>📝 Edit PDF Metadata</h1>
 
                 <p>
                     Update the title, author, subject and
@@ -109,20 +115,16 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
             </div>
 
-
             {/* PDF Selection */}
 
             <div className="formGroup">
 
-                <label>
-                    📄 Select PDF
-                </label>
+                <label>📄 Select PDF</label>
 
                 <select
                     value={selectedPdf}
-                    onChange={(e) =>
-                        setSelectedPdf(e.target.value)
-                    }
+                    onChange={(e) => setSelectedPdf(e.target.value)}
+                    disabled={loading}
                 >
 
                     <option value="">
@@ -144,108 +146,87 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
             </div>
 
-
             {/* Title */}
 
             <div className="formGroup">
 
-                <label>
-                    📌 Title
-                </label>
+                <label>📌 Title</label>
 
                 <input
                     type="text"
                     value={title}
-                    onChange={(e) =>
-                        setTitle(e.target.value)
-                    }
+                    onChange={(e) => setTitle(e.target.value)}
                     placeholder="Enter PDF title"
+                    disabled={loading}
                 />
 
             </div>
-
 
             {/* Author */}
 
             <div className="formGroup">
 
-                <label>
-                    👤 Author
-                </label>
+                <label>👤 Author</label>
 
                 <input
                     type="text"
                     value={author}
-                    onChange={(e) =>
-                        setAuthor(e.target.value)
-                    }
+                    onChange={(e) => setAuthor(e.target.value)}
                     placeholder="Enter author name"
+                    disabled={loading}
                 />
 
             </div>
-
 
             {/* Subject */}
 
             <div className="formGroup">
 
-                <label>
-                    📚 Subject
-                </label>
+                <label>📚 Subject</label>
 
                 <input
                     type="text"
                     value={subject}
-                    onChange={(e) =>
-                        setSubject(e.target.value)
-                    }
+                    onChange={(e) => setSubject(e.target.value)}
                     placeholder="Enter PDF subject"
+                    disabled={loading}
                 />
 
             </div>
-
 
             {/* Keywords */}
 
             <div className="formGroup">
 
-                <label>
-                    🔑 Keywords
-                </label>
+                <label>🔑 Keywords</label>
 
                 <input
                     type="text"
                     value={keywords}
-                    onChange={(e) =>
-                        setKeywords(e.target.value)
-                    }
+                    onChange={(e) => setKeywords(e.target.value)}
                     placeholder="Example: PDF, document, project"
+                    disabled={loading}
                 />
 
             </div>
 
-
-            {/* Output File */}
+            {/* Output Filename */}
 
             <div className="formGroup">
 
-                <label>
-                    💾 Output File Name
-                </label>
+                <label>💾 Output File Name</label>
 
                 <input
                     type="text"
                     value={outputFileName}
-                    onChange={(e) =>
-                        setOutputFileName(e.target.value)
-                    }
+                    onChange={(e) => setOutputFileName(e.target.value)}
                     placeholder="metadata_updated.pdf"
+                    disabled={loading}
                 />
 
             </div>
 
-
-            {/* Button */}
+            {/* Update Button */}
 
             <button
                 className="primaryButton"
@@ -260,7 +241,6 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
             </button>
 
-
             {/* Success */}
 
             {message && (
@@ -269,17 +249,12 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
                     ✅ {message}
 
-                    {downloadReady && (
+                    {downloadFile && (
 
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
+                        <div style={{ marginTop: "15px" }}>
 
                             <a
-                                href={`http://localhost:8080/api/pdfs/download-file/${outputFileName}`}
-                                download
+                                href={downloadUrl}
                                 className="downloadButton"
                             >
                                 ⬇️ Download Updated PDF
@@ -293,23 +268,18 @@ function Metadata({ pdfList, onMetadataSuccess }) {
 
             )}
 
-
             {/* Error */}
 
             {error && (
 
                 <div className="errorMessage">
-
                     ❌ {error}
-
                 </div>
 
             )}
 
         </div>
-
     );
-
 }
 
 export default Metadata;
