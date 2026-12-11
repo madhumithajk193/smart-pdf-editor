@@ -959,37 +959,50 @@ public ResponseEntity<?> addWatermark(
         }
 
     }
-    @PostMapping("/metadata/{id}")
-    public ResponseEntity<?> editMetadata(
-            @PathVariable("id") Long id,
-            @RequestParam("title") String title,
-            @RequestParam("author") String author,
-            @RequestParam("subject") String subject,
-            @RequestParam("keywords") String keywords,
-            @RequestParam("outputFileName") String outputFileName) {
+   
+@PostMapping("/metadata/{id}")
+public ResponseEntity<?> editMetadata(
+        @PathVariable("id") Long id,
+        @RequestParam("title") String title,
+        @RequestParam("author") String author,
+        @RequestParam("subject") String subject,
+        @RequestParam("keywords") String keywords,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
+    try {
 
-            String result = pdfMetadataService.editMetadata(
-                    id,
-                    title,
-                    author,
-                    subject,
-                    keywords,
-                    outputFileName
-            );
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .badRequest()
-                    .body("Error editing metadata: " + e.getMessage());
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body("Guest identity is missing.");
         }
+
+        String savedFileName = pdfMetadataService.editMetadata(
+                id,
+                guestId,
+                title,
+                author,
+                subject,
+                keywords,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(savedFileName);
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body("Error editing metadata: " + e.getMessage());
     }
+}
+
     @PostMapping("/compress/{id}")
     public ResponseEntity<?> compressPdf(
             @PathVariable("id") Long id,
