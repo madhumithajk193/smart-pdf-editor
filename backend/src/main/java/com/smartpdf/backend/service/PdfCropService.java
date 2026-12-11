@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -8,26 +9,30 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class PdfCropService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
-
-    // ============================================================
-    // CROP PDF
-    // ============================================================
+    public PdfCropService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     public String cropPdf(
             Long pdfId,
+            String guestId,
             Integer pageNumber,
             Float x,
             Float y,
@@ -36,14 +41,14 @@ public class PdfCropService {
             String outputFileName
     ) throws Exception {
 
-        // --------------------------------------------------------
-        // VALIDATION
-        // --------------------------------------------------------
+        if (guestId == null || guestId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Guest identity is missing"
+            );
+        }
 
         if (pdfId == null) {
-            throw new IllegalArgumentException(
-                    "PDF ID is required"
-            );
+            throw new IllegalArgumentException("PDF ID is required");
         }
 
         if (pageNumber == null || pageNumber < 1) {
@@ -52,379 +57,179 @@ public class PdfCropService {
             );
         }
 
-        if (x == null) {
-            x = 0f;
-        }
+        if (x == null) x = 0f;
+        if (y == null) y = 0f;
 
-        if (y == null) {
-            y = 0f;
-        }
-
-        if (width == null || width <= 0) {
+        if (width == null || width <= 0 ||
+                height == null || height <= 0) {
             throw new IllegalArgumentException(
-                    "Width must be greater than 0"
+                    "Crop width and height must be greater than zero"
             );
         }
 
-        if (height == null || height <= 0) {
-            throw new IllegalArgumentException(
-                    "Height must be greater than 0"
-            );
-        }
-
-
-        // --------------------------------------------------------
-        // FIND PDF
-        // --------------------------------------------------------
-
-        PdfFile pdfFile =
-                pdfRepository
-                        .findById(pdfId)
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "PDF not found with ID: "
-                                                + pdfId
-                                )
-                        );
-
-
-        // --------------------------------------------------------
-        // INPUT FILE
-        // --------------------------------------------------------
-
-        String storedPath =
-                pdfFile.getFilePath();
-
-        if (storedPath == null ||
-                storedPath.trim().isEmpty()) {
-
-            throw new RuntimeException(
-                    "PDF file path is empty"
-            );
-        }
-
-        File inputFile =
-                new File(storedPath);
-
-        if (!inputFile.exists()) {
-
-            throw new RuntimeException(
-                    "PDF file does not exist: "
-                            + storedPath
-            );
-        }
-
-
-        // --------------------------------------------------------
-        // OUTPUT FILE NAME
-        // --------------------------------------------------------
-
-        String finalOutputFileName =
-                outputFileName;
-
-        if (finalOutputFileName == null ||
-                finalOutputFileName.trim().isEmpty()) {
-
-            finalOutputFileName =
-                    "cropped-" +
-                            inputFile.getName();
-        }
-
-
-        // Prevent directory traversal
-        finalOutputFileName =
-                Path.of(finalOutputFileName)
-                        .getFileName()
-                        .toString();
-
-
-        if (!finalOutputFileName
-                .toLowerCase()
-                .endsWith(".pdf")) {
-
-            finalOutputFileName += ".pdf";
-        }
-
-
-        // --------------------------------------------------------
-        // OUTPUT DIRECTORY
-        // --------------------------------------------------------
-
-        Path outputDirectory =
-                inputFile.toPath()
-                        .getParent();
-
-        if (outputDirectory == null) {
-
-            throw new RuntimeException(
-                    "Unable to determine output directory"
-            );
-        }
-
-
-        Files.createDirectories(
-                outputDirectory
-        );
-
-
-        Path outputPath =
-                outputDirectory.resolve(
-                        finalOutputFileName
+        // Find the PDF belonging to this guest.
+        PdfFile originalPdf = pdfRepository
+                .findByIdAndGuestId(pdfId, guestId)
+                .orElseThrow(() ->
+                        new IOException("PDF not found for this guest")
                 );
 
-
-        // --------------------------------------------------------
-        // LOAD PDF
-        // --------------------------------------------------------
-
-        try (
-                PDDocument document =
-                        Loader.loadPDF(inputFile)
-        ) {
-
-            // ----------------------------------------------------
-            // CHECK PAGE
-            // ----------------------------------------------------
-
-            int totalPages =
-                    document.getNumberOfPages();
-
-            if (pageNumber > totalPages) {
-
-                throw new IllegalArgumentException(
-                        "Page number "
-                                + pageNumber
-                                + " is invalid. PDF has "
-                                + totalPages
-                                + " pages."
-                );
-            }
-
-
-            // ----------------------------------------------------
-            // GET PAGE
-            // ----------------------------------------------------
-
-            PDPage page =
-                    document.getPage(
-                            pageNumber - 1
-                    );
-
-
-            // ----------------------------------------------------
-            // GET ORIGINAL PAGE BOX
-            // ----------------------------------------------------
-
-            PDRectangle mediaBox =
-                    page.getMediaBox();
-
-            float pageWidth =
-                    mediaBox.getWidth();
-
-            float pageHeight =
-                    mediaBox.getHeight();
-
-
-            // ----------------------------------------------------
-            // VALIDATE CROP
-            // ----------------------------------------------------
-
-            if (x < 0) {
-                x = (float) 0;
-            }
-
-            if (y < 0) {
-                y = (float) 0;
-            }
-
-
-            if (x + width > pageWidth) {
-
-                width =
-                        pageWidth - x;
-            }
-
-
-            if (y + height > pageHeight) {
-
-                height =
-                        pageHeight - y;
-            }
-
-
-            if (width <= 0 ||
-                    height <= 0) {
-
-                throw new IllegalArgumentException(
-                        "Invalid crop area. "
-                                + "Page size: "
-                                + pageWidth
-                                + " x "
-                                + pageHeight
-                );
-            }
-
-
-            // ----------------------------------------------------
-            // PDF COORDINATE SYSTEM
-            //
-            // Frontend:
-            //     y = top of page
-            //
-            // PDFBox:
-            //     y = bottom of page
-            //
-            // Convert frontend Y to PDF Y.
-            // ----------------------------------------------------
-
-            float cropBottom =
-                    pageHeight
-                            - y
-                            - height;
-
-
-            float cropLeft =
-                    x;
-
-
-            float cropRight =
-                    x + width;
-
-
-            float cropTop =
-                    cropBottom + height;
-
-
-            // ----------------------------------------------------
-            // CREATE NEW CROP RECTANGLE
-            // ----------------------------------------------------
-
-            PDRectangle cropRectangle =
-                    new PDRectangle();
-
-            cropRectangle.setLowerLeftX(
-                    cropLeft
-            );
-
-            cropRectangle.setLowerLeftY(
-                    cropBottom
-            );
-
-            cropRectangle.setUpperRightX(
-                    cropRight
-            );
-
-            cropRectangle.setUpperRightY(
-                    cropTop
-            );
-
-
-            // ----------------------------------------------------
-            // SET BOTH MEDIA BOX AND CROP BOX
-            //
-            // This makes the selected area become the
-            // actual visible page area.
-            // Everything outside the selected rectangle
-            // is no longer visible.
-            // ----------------------------------------------------
-
-            page.setMediaBox(
-                    cropRectangle
-            );
-
-            page.setCropBox(
-                    cropRectangle
-            );
-
-
-            // ----------------------------------------------------
-            // RESET BLEED / TRIM / ART BOXES
-            // ----------------------------------------------------
-
-            page.setBleedBox(
-                    cropRectangle
-            );
-
-            page.setTrimBox(
-                    cropRectangle
-            );
-
-            page.setArtBox(
-                    cropRectangle
-            );
-
-
-            // ----------------------------------------------------
-            // SAVE
-            // ----------------------------------------------------
-
-            document.save(
-                    outputPath.toFile()
-            );
+        if (originalPdf.getFilePath() == null ||
+                originalPdf.getFilePath().isBlank()) {
+            throw new IOException("PDF storage path is empty");
         }
 
+        String safeFileName = outputFileName;
 
-        // --------------------------------------------------------
-        // VERIFY OUTPUT
-        // --------------------------------------------------------
-
-        if (!Files.exists(outputPath)) {
-
-            throw new RuntimeException(
-                    "Cropped PDF was not created"
-            );
+        if (safeFileName == null || safeFileName.isBlank()) {
+            safeFileName = "cropped-" + originalPdf.getFileName();
         }
 
-
-        if (Files.size(outputPath) == 0) {
-
-            throw new RuntimeException(
-                    "Cropped PDF is empty"
-            );
-        }
-
-
-        System.out.println(
-                "================================="
-        );
-
-        System.out.println(
-                "PDF CROPPED SUCCESSFULLY"
-        );
-
-        System.out.println(
-                "Input: "
-                        + inputFile.getAbsolutePath()
-        );
-
-        System.out.println(
-                "Output: "
-                        + outputPath.toAbsolutePath()
-        );
-
-        System.out.println(
-                "Crop X: " + x
-        );
-
-        System.out.println(
-                "Crop Y: " + y
-        );
-
-        System.out.println(
-                "Crop Width: " + width
-        );
-
-        System.out.println(
-                "Crop Height: " + height
-        );
-
-        System.out.println(
-                "================================="
-        );
-
-
-        return outputPath
-                .toAbsolutePath()
+        // Prevent directory traversal.
+        safeFileName = Paths.get(safeFileName)
+                .getFileName()
                 .toString();
+
+        if (!safeFileName.toLowerCase().endsWith(".pdf")) {
+            safeFileName += ".pdf";
+        }
+
+        Path inputPath = null;
+        Path outputPath = null;
+        String objectKey = null;
+        boolean uploaded = false;
+
+        try {
+            // Download original PDF from Backblaze B2.
+            inputPath = storageService.downloadFile(
+                    originalPdf.getFilePath()
+            );
+
+            if (inputPath == null || !Files.exists(inputPath)) {
+                throw new IOException(
+                        "Unable to download the original PDF"
+                );
+            }
+
+            Path uploadDirectory = Paths.get("uploads")
+                    .toAbsolutePath()
+                    .normalize();
+
+            Files.createDirectories(uploadDirectory);
+
+            outputPath = Files.createTempFile(
+                    uploadDirectory,
+                    "cropped-",
+                    ".pdf"
+            );
+
+            try (PDDocument document =
+                         Loader.loadPDF(inputPath.toFile())) {
+
+                int totalPages = document.getNumberOfPages();
+
+                if (pageNumber > totalPages) {
+                    throw new IllegalArgumentException(
+                            "Invalid page number. PDF has "
+                                    + totalPages + " pages."
+                    );
+                }
+
+                PDPage page = document.getPage(pageNumber - 1);
+
+                PDRectangle mediaBox = page.getMediaBox();
+
+                float pageWidth = mediaBox.getWidth();
+                float pageHeight = mediaBox.getHeight();
+
+                // Validate crop coordinates.
+                if (x < 0 || y < 0 ||
+                        x + width > pageWidth ||
+                        y + height > pageHeight) {
+                    throw new IllegalArgumentException(
+                            "Crop area is outside the PDF page. "
+                                    + "Page size: "
+                                    + pageWidth + " x " + pageHeight
+                    );
+                }
+
+                // Account for the page's MediaBox origin.
+                float cropLeft = mediaBox.getLowerLeftX() + x;
+                float cropBottom = mediaBox.getLowerLeftY() + y;
+
+                PDRectangle cropRectangle = new PDRectangle(
+                        cropLeft,
+                        cropBottom,
+                        width,
+                        height
+                );
+
+                page.setMediaBox(cropRectangle);
+                page.setCropBox(cropRectangle);
+                page.setBleedBox(cropRectangle);
+                page.setTrimBox(cropRectangle);
+                page.setArtBox(cropRectangle);
+
+                document.save(outputPath.toFile());
+            }
+
+            if (!Files.exists(outputPath) ||
+                    Files.size(outputPath) == 0) {
+                throw new IOException(
+                        "Cropped PDF was not created correctly"
+                );
+            }
+
+            // Upload the cropped PDF to Backblaze B2.
+            objectKey = "cropped/" + UUID.randomUUID()
+                    + "_" + safeFileName;
+
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
+
+            // Save the new PDF record.
+            PdfFile croppedPdf = new PdfFile();
+
+            croppedPdf.setFileName(safeFileName);
+            croppedPdf.setFilePath(objectKey);
+            croppedPdf.setFileSize(Files.size(outputPath));
+            croppedPdf.setGuestId(guestId);
+
+            pdfRepository.save(croppedPdf);
+
+            return safeFileName;
+
+        } catch (Exception e) {
+
+            // Remove uploaded object if database saving fails.
+            if (uploaded && objectKey != null) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupError) {
+                    cleanupError.printStackTrace();
+                }
+            }
+
+            throw e;
+
+        } finally {
+
+            // Remove temporary local files.
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        }
     }
 }
