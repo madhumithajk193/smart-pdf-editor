@@ -451,7 +451,8 @@ public ResponseEntity<Resource> viewPdf(
                     .body("Error creating edited PDF: " + e.getMessage());
         }
     }
-   @PostMapping("/add-text/{id}")
+  
+@PostMapping("/add-text/{id}")
 public ResponseEntity<String> addTextToPdf(
         @PathVariable Long id,
         @RequestParam("text") String text,
@@ -463,6 +464,7 @@ public ResponseEntity<String> addTextToPdf(
         HttpServletRequest request) {
 
     try {
+
         String guestId = (String) request.getAttribute(
                 GuestIdentityFilter.GUEST_ID_ATTRIBUTE
         );
@@ -472,7 +474,7 @@ public ResponseEntity<String> addTextToPdf(
                     .body("Guest identity is missing.");
         }
 
-        String savedPath = pdfModifyService.addTextToPdf(
+        String savedFileName = pdfModifyService.addTextToPdf(
                 id,
                 guestId,
                 text,
@@ -483,11 +485,10 @@ public ResponseEntity<String> addTextToPdf(
                 outputFileName
         );
 
-        return ResponseEntity.ok(
-                "Text added successfully. PDF saved at: " + savedPath
-        );
+        return ResponseEntity.ok(savedFileName);
 
     } catch (Exception e) {
+
         e.printStackTrace();
 
         return ResponseEntity
@@ -495,7 +496,7 @@ public ResponseEntity<String> addTextToPdf(
                 .body("Error adding text to PDF: " + e.getMessage());
     }
 }
-    
+ 
 
 // Delete PDF
 @DeleteMapping("/{id}")
