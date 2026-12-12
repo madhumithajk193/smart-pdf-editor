@@ -1054,33 +1054,39 @@ public ResponseEntity<?> compressPdf(
                 );
     }
 }
+@PostMapping("/pdf-to-images/{id}")
+public ResponseEntity<?> convertPdfToImages(
+        @PathVariable("id") Long id,
+        @RequestParam("outputFolder") String outputFolder,
+        HttpServletRequest request) {
 
-    @PostMapping("/pdf-to-images/{id}")
-    public ResponseEntity<?> convertPdfToImages(
-            @PathVariable("id") Long id,
-            @RequestParam("outputFolder") String outputFolder) {
+    try {
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE);
 
-        try {
-
-            String result = pdfToImageService.convertPdfToImages(
-                    id,
-                    outputFolder
-            );
-
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error converting PDF to images: "
-                                    + e.getMessage()
-                    );
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "message", "Guest identity is missing."));
         }
+
+        String zipFileName =
+                pdfToImageService.convertPdfToImages(
+                        id, guestId, outputFolder);
+
+        return ResponseEntity.ok(Map.of(
+                "message", "PDF pages converted successfully.",
+                "fileName", zipFileName));
+
+    } catch (Exception e) {
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(Map.of(
+                "message", "Error converting PDF to images: "
+                        + (e.getMessage() != null
+                        ? e.getMessage() : "Unknown error")));
     }
+}
     @PostMapping("/images-to-pdf")
     public ResponseEntity<?> imagesToPdf(
             @RequestParam("images") MultipartFile[] images,
