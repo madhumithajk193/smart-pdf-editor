@@ -1,14 +1,7 @@
-import React, {
-    useEffect,
-    useRef,
-    useState
-} from "react";
 
-import {
-    Document,
-    Page,
-    pdfjs
-} from "react-pdf";
+import React, { useEffect, useRef, useState } from "react";
+
+import { Document, Page, pdfjs } from "react-pdf";
 
 // ============================================================
 // PDF.JS WORKER
@@ -17,95 +10,71 @@ import {
 pdfjs.GlobalWorkerOptions.workerSrc =
     `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
+// ============================================================
+// API CONFIGURATION
+// ============================================================
 
-const API_BASE_URL = "http://localhost:8080";
-
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 // ============================================================
 // COMPONENT
 // ============================================================
 
 function PdfCrop({
-                     pdfList = [],
-                     onSuccess,
-                     onBackHome
-                 }) {
+    pdfList = [],
+    onSuccess,
+    onBackHome
+}) {
 
     // ========================================================
     // STATE
     // ========================================================
 
-    const [selectedPdf, setSelectedPdf] =
-        useState("");
+    const [selectedPdf, setSelectedPdf] = useState("");
+    const [numPages, setNumPages] = useState(0);
+    const [pageNumber, setPageNumber] = useState(1);
+    const [pdfUrl, setPdfUrl] = useState("");
 
-    const [numPages, setNumPages] =
-        useState(0);
+    const [cropping, setCropping] = useState(false);
+    const [loadingPdf, setLoadingPdf] = useState(false);
 
-    const [pageNumber, setPageNumber] =
-        useState(1);
+    const [message, setMessage] = useState("");
+    const [error, setError] = useState("");
+    const [resultFileName, setResultFileName] = useState("");
 
-    const [pdfUrl, setPdfUrl] =
-        useState("");
+    const [pageSize, setPageSize] = useState({
+        width: 0,
+        height: 0
+    });
 
-    const [loadingPdf, setLoadingPdf] =
-        useState(false);
+    // Crop box uses displayed page coordinates.
+    const [cropBox, setCropBox] = useState(null);
 
-    const [cropping, setCropping] =
-        useState(false);
+    // Interaction modes: draw, move, resize.
+    const [interactionMode, setInteractionMode] = useState(null);
+    const [resizing, setResizing] = useState(null);
 
-    const [message, setMessage] =
-        useState("");
+    const [dragStart, setDragStart] = useState(null);
+    const [initialCropBox, setInitialCropBox] = useState(null);
 
-    const [error, setError] =
-        useState("");
-
-    const [resultFileName, setResultFileName] =
-        useState("");
-
+    const pageContainerRef = useRef(null);
 
     // ========================================================
     // PDF DISPLAY SIZE
     // ========================================================
 
-    const [pageSize, setPageSize] =
-        useState({
-            width: 0,
-            height: 0
-        });
+    const displayPageWidth = Math.min(
+        850,
+        pageSize.width || 850
+    );
 
-
-    // ========================================================
-    // CROP BOX
-    //
-    // Values are percentages of displayed PDF page.
-    // This makes the crop work regardless of screen size.
-    // ========================================================
-
-    const [cropBox, setCropBox] =
-        useState(null);
-
-
-    // ========================================================
-    // INTERACTION
-    // ========================================================
-
-    const [dragging, setDragging] =
-        useState(false);
-
-    const [resizing, setResizing] =
-        useState(null);
-
-    const [dragStart, setDragStart] =
-        useState(null);
-
-
-    // ========================================================
-    // REFS
-    // ========================================================
-
-    const pageContainerRef =
-        useRef(null);
-
+    const displayPageHeight =
+        pageSize.width > 0
+            ? (pageSize.height / pageSize.width) * displayPageWidth
+            : 1100;
 
     // ========================================================
     // LOAD SELECTED PDF
@@ -114,56 +83,65 @@ function PdfCrop({
     useEffect(() => {
 
         if (!selectedPdf) {
-
             setPdfUrl("");
             setNumPages(0);
             setPageNumber(1);
             setCropBox(null);
-
+            setPageSize({ width: 0, height: 0 });
             return;
         }
 
+        const url =
+            `${API_BASE_URL}/api/pdfs/download/${encodeURIComponent(selectedPdf)}`;
 
-        setPdfUrl(
-            `${API_BASE_URL}/api/pdfs/download/${selectedPdf}`
-        );
+        console.log("Loading PDF:", url);
 
+        setPdfUrl(url);
         setPageNumber(1);
+        setNumPages(0);
         setCropBox(null);
+        setPageSize({ width: 0, height: 0 });
 
         setMessage("");
         setError("");
+        setResultFileName("");
 
     }, [selectedPdf]);
 
-
     // ========================================================
-    // PDF LOADED
+    // PDF LOAD SUCCESS
     // ========================================================
 
-    const handleDocumentLoadSuccess = ({
-                                           numPages
-                                       }) => {
-
+    const handleDocumentLoadSuccess = ({ numPages }) => {
         setNumPages(numPages);
-
         setPageNumber(1);
-
+        setLoadingPdf(false);
+        setError("");
     };
 
+    // ========================================================
+    // PDF LOAD ERROR
+    // ========================================================
+
+    const handleDocumentLoadError = (err) => {
+        console.error("PDF loading error:", err);
+
+        setLoadingPdf(false);
+
+        setError(
+            "Unable to load PDF. Check your backend connection and guest session."
+        );
+    };
 
     // ========================================================
-    // PAGE RENDER SUCCESS
+    // PAGE LOAD SUCCESS
     // ========================================================
 
-    const handlePageLoadSuccess = (
-        page
-    ) => {
+    const handlePageLoadSuccess = (page) => {
 
-        const viewport =
-            page.getViewport({
-                scale: 1
-            });
+        const viewport = page.getViewport({
+            scale: 1
+        });
 
         setPageSize({
             width: viewport.width,
@@ -171,72 +149,28 @@ function PdfCrop({
         });
     };
 
-
-    // ========================================================
-    // PAGE SIZE
-    // ========================================================
-
-    const displayPageWidth =
-        Math.min(
-            850,
-            pageSize.width || 850
-        );
-
-
-    const displayPageHeight =
-        pageSize.width > 0
-            ? (
-            pageSize.height /
-            pageSize.width
-        ) * displayPageWidth
-            : 1100;
-
-
     // ========================================================
     // GET MOUSE POSITION
     // ========================================================
 
-    const getRelativePosition = (
-        event
-    ) => {
+    const getRelativePosition = (event) => {
 
         if (!pageContainerRef.current) {
             return null;
         }
 
-
         const rect =
             pageContainerRef.current.getBoundingClientRect();
 
+        const x = Math.max(
+            0,
+            Math.min(event.clientX - rect.left, rect.width)
+        );
 
-        let x =
-            event.clientX -
-            rect.left;
-
-        let y =
-            event.clientY -
-            rect.top;
-
-
-        x =
-            Math.max(
-                0,
-                Math.min(
-                    x,
-                    rect.width
-                )
-            );
-
-
-        y =
-            Math.max(
-                0,
-                Math.min(
-                    y,
-                    rect.height
-                )
-            );
-
+        const y = Math.max(
+            0,
+            Math.min(event.clientY - rect.top, rect.height)
+        );
 
         return {
             x,
@@ -246,33 +180,21 @@ function PdfCrop({
         };
     };
 
-
     // ========================================================
-    // START NEW CROP
+    // START DRAWING A NEW CROP BOX
     // ========================================================
 
-    const handlePageMouseDown = (
-        event
-    ) => {
+    const handlePageMouseDown = (event) => {
 
-        // Ignore if clicking existing crop box
-        if (
-            event.target.closest(
-                ".cropSelection"
-            )
-        ) {
+        if (event.button !== 0) return;
+
+        if (event.target.closest(".cropSelection")) {
             return;
         }
 
+        const position = getRelativePosition(event);
 
-        const position =
-            getRelativePosition(event);
-
-
-        if (!position) {
-            return;
-        }
-
+        if (!position) return;
 
         setCropBox({
             left: position.x,
@@ -281,381 +203,221 @@ function PdfCrop({
             height: 0
         });
 
+        setDragStart({
+            x: position.x,
+            y: position.y
+        });
 
-        setDragging(true);
+        setInitialCropBox(null);
+        setInteractionMode("draw");
+        setResizing(null);
+
+        setMessage("");
+        setError("");
+    };
+
+    // ========================================================
+    // START MOVING THE EXISTING CROP BOX
+    // ========================================================
+
+    const handleCropMouseDown = (event) => {
+
+        event.stopPropagation();
+
+        if (event.button !== 0 || !cropBox) return;
+
+        const position = getRelativePosition(event);
+
+        if (!position) return;
 
         setDragStart({
             x: position.x,
             y: position.y
         });
 
-
-        setMessage("");
-        setError("");
-
+        setInitialCropBox({ ...cropBox });
+        setInteractionMode("move");
+        setResizing(null);
     };
 
-
     // ========================================================
-    // MOUSE MOVE
+    // START RESIZING
     // ========================================================
 
-    const handleMouseMove = (
-        event
-    ) => {
+    const handleResizeStart = (event, direction) => {
 
-        const position =
-            getRelativePosition(event);
+        event.stopPropagation();
 
+        if (event.button !== 0 || !cropBox) return;
 
-        if (!position) {
-            return;
-        }
+        const position = getRelativePosition(event);
 
+        if (!position) return;
 
-        // ----------------------------------------------------
-        // CREATE NEW SELECTION
-        // ----------------------------------------------------
+        setDragStart({
+            x: position.x,
+            y: position.y
+        });
 
-        if (
-            dragging &&
-            dragStart
-        ) {
-
-            const left =
-                Math.min(
-                    dragStart.x,
-                    position.x
-                );
-
-            const top =
-                Math.min(
-                    dragStart.y,
-                    position.y
-                );
-
-            const width =
-                Math.abs(
-                    position.x -
-                    dragStart.x
-                );
-
-            const height =
-                Math.abs(
-                    position.y -
-                    dragStart.y
-                );
-
-
-            setCropBox({
-                left,
-                top,
-                width,
-                height
-            });
-
-            return;
-        }
-
-
-        // ----------------------------------------------------
-        // RESIZE EXISTING BOX
-        // ----------------------------------------------------
-
-        if (
-            resizing &&
-            cropBox
-        ) {
-
-            resizeCropBox(
-                position.x,
-                position.y
-            );
-
-            return;
-        }
-
-
-        // ----------------------------------------------------
-        // MOVE EXISTING BOX
-        // ----------------------------------------------------
-
-        if (
-            cropBox &&
-            dragging &&
-            dragStart
-        ) {
-
-            const dx =
-                position.x -
-                dragStart.x;
-
-            const dy =
-                position.y -
-                dragStart.y;
-
-
-            let newLeft =
-                cropBox.left + dx;
-
-            let newTop =
-                cropBox.top + dy;
-
-
-            newLeft =
-                Math.max(
-                    0,
-                    Math.min(
-                        newLeft,
-                        position.width -
-                        cropBox.width
-                    )
-                );
-
-
-            newTop =
-                Math.max(
-                    0,
-                    Math.min(
-                        newTop,
-                        position.height -
-                        cropBox.height
-                    )
-                );
-
-
-            setCropBox({
-                ...cropBox,
-                left: newLeft,
-                top: newTop
-            });
-
-
-            setDragStart({
-                x: position.x,
-                y: position.y
-            });
-        }
+        setInitialCropBox({ ...cropBox });
+        setInteractionMode("resize");
+        setResizing(direction);
     };
-
 
     // ========================================================
     // RESIZE CROP BOX
     // ========================================================
 
-    const resizeCropBox = (
-        mouseX,
-        mouseY
-    ) => {
+    const resizeCropBox = (mouseX, mouseY) => {
 
-        if (
-            !cropBox ||
-            !pageContainerRef.current
-        ) {
+        if (!initialCropBox || !pageContainerRef.current) {
             return;
         }
 
-
         const container =
-            pageContainerRef.current
-                .getBoundingClientRect();
+            pageContainerRef.current.getBoundingClientRect();
 
-
-        let left =
-            cropBox.left;
-
-        let top =
-            cropBox.top;
+        let left = initialCropBox.left;
+        let top = initialCropBox.top;
 
         let right =
-            cropBox.left +
-            cropBox.width;
+            initialCropBox.left + initialCropBox.width;
 
         let bottom =
-            cropBox.top +
-            cropBox.height;
-
+            initialCropBox.top + initialCropBox.height;
 
         const minSize = 20;
 
-
-        if (
-            resizing === "top-left"
-        ) {
-
-            left =
-                Math.min(
-                    mouseX,
-                    right - minSize
-                );
-
-            top =
-                Math.min(
-                    mouseY,
-                    bottom - minSize
-                );
-
+        if (resizing === "top-left") {
+            left = Math.max(0, Math.min(mouseX, right - minSize));
+            top = Math.max(0, Math.min(mouseY, bottom - minSize));
         }
 
-
-        else if (
-            resizing === "top-right"
-        ) {
-
-            right =
-                Math.max(
-                    mouseX,
-                    left + minSize
-                );
-
-            top =
-                Math.min(
-                    mouseY,
-                    bottom - minSize
-                );
-
-        }
-
-
-        else if (
-            resizing === "bottom-left"
-        ) {
-
-            left =
-                Math.min(
-                    mouseX,
-                    right - minSize
-                );
-
-            bottom =
-                Math.max(
-                    mouseY,
-                    top + minSize
-                );
-
-        }
-
-
-        else if (
-            resizing === "bottom-right"
-        ) {
-
-            right =
-                Math.max(
-                    mouseX,
-                    left + minSize
-                );
-
-            bottom =
-                Math.max(
-                    mouseY,
-                    top + minSize
-                );
-        }
-
-
-        // Keep inside page
-
-        left =
-            Math.max(
-                0,
-                left
-            );
-
-        top =
-            Math.max(
-                0,
-                top
-            );
-
-        right =
-            Math.min(
+        else if (resizing === "top-right") {
+            right = Math.min(
                 container.width,
-                right
+                Math.max(mouseX, left + minSize)
             );
 
-        bottom =
-            Math.min(
+            top = Math.max(0, Math.min(mouseY, bottom - minSize));
+        }
+
+        else if (resizing === "bottom-left") {
+            left = Math.max(0, Math.min(mouseX, right - minSize));
+
+            bottom = Math.min(
                 container.height,
-                bottom
+                Math.max(mouseY, top + minSize)
+            );
+        }
+
+        else if (resizing === "bottom-right") {
+            right = Math.min(
+                container.width,
+                Math.max(mouseX, left + minSize)
             );
 
+            bottom = Math.min(
+                container.height,
+                Math.max(mouseY, top + minSize)
+            );
+        }
 
         setCropBox({
             left,
             top,
-            width:
-                right - left,
-            height:
-                bottom - top
+            width: right - left,
+            height: bottom - top
         });
     };
 
-
     // ========================================================
-    // START RESIZE
-    // ========================================================
-
-    const handleResizeStart = (
-        event,
-        direction
-    ) => {
-
-        event.stopPropagation();
-
-        setResizing(direction);
-
-        setDragging(false);
-
-    };
-
-
-    // ========================================================
-    // START MOVE
+    // MOUSE MOVE
     // ========================================================
 
-    const handleCropMouseDown = (
-        event
-    ) => {
+    const handleMouseMove = (event) => {
 
-        event.stopPropagation();
-
-
-        const position =
-            getRelativePosition(event);
-
-
-        if (!position || !cropBox) {
+        if (!interactionMode || !dragStart) {
             return;
         }
 
+        const position = getRelativePosition(event);
 
-        setDragging(true);
+        if (!position) return;
 
-        setResizing(null);
+        const dx = position.x - dragStart.x;
+        const dy = position.y - dragStart.y;
 
+        // ----------------------------------------------------
+        // DRAW NEW CROP BOX
+        // ----------------------------------------------------
 
-        setDragStart({
-            x: position.x,
-            y: position.y
-        });
+        if (interactionMode === "draw") {
+
+            const left = Math.min(dragStart.x, position.x);
+            const top = Math.min(dragStart.y, position.y);
+
+            setCropBox({
+                left,
+                top,
+                width: Math.abs(dx),
+                height: Math.abs(dy)
+            });
+
+            return;
+        }
+
+        // ----------------------------------------------------
+        // MOVE EXISTING CROP BOX
+        // ----------------------------------------------------
+
+        if (interactionMode === "move" && initialCropBox) {
+
+            const newLeft = Math.max(
+                0,
+                Math.min(
+                    initialCropBox.left + dx,
+                    position.width - initialCropBox.width
+                )
+            );
+
+            const newTop = Math.max(
+                0,
+                Math.min(
+                    initialCropBox.top + dy,
+                    position.height - initialCropBox.height
+                )
+            );
+
+            setCropBox({
+                ...initialCropBox,
+                left: newLeft,
+                top: newTop
+            });
+
+            return;
+        }
+
+        // ----------------------------------------------------
+        // RESIZE EXISTING CROP BOX
+        // ----------------------------------------------------
+
+        if (interactionMode === "resize") {
+            resizeCropBox(position.x, position.y);
+        }
     };
 
-
     // ========================================================
-    // MOUSE UP
+    // STOP MOUSE INTERACTION
     // ========================================================
 
     const handleMouseUp = () => {
 
-        setDragging(false);
-
+        setInteractionMode(null);
         setResizing(null);
-
         setDragStart(null);
-
+        setInitialCropBox(null);
     };
-
 
     // ========================================================
     // CLEAR CROP
@@ -666,11 +428,10 @@ function PdfCrop({
         setCropBox(null);
 
         setMessage("");
-
         setError("");
 
+        handleMouseUp();
     };
-
 
     // ========================================================
     // CROP PDF
@@ -682,231 +443,146 @@ function PdfCrop({
         setError("");
         setResultFileName("");
 
-
         if (!selectedPdf) {
-
-            setError(
-                "Please select a PDF"
-            );
-
+            setError("Please select a PDF.");
             return;
         }
-
 
         if (!cropBox) {
-
-            setError(
-                "Please select an area to crop"
-            );
-
+            setError("Please select an area to crop.");
             return;
         }
 
-
-        if (
-            cropBox.width < 10 ||
-            cropBox.height < 10
-        ) {
-
-            setError(
-                "Please select a larger area"
-            );
-
+        if (cropBox.width < 10 || cropBox.height < 10) {
+            setError("Please select a larger area.");
             return;
         }
 
-
-        if (
-            !pageSize.width ||
-            !pageSize.height
-        ) {
-
-            setError(
-                "PDF page size could not be detected"
-            );
-
+        if (!pageSize.width || !pageSize.height) {
+            setError("PDF page size could not be detected.");
             return;
         }
 
+        if (!pageContainerRef.current) {
+            setError("PDF page is not ready.");
+            return;
+        }
 
         setCropping(true);
 
-
         try {
 
-            // =================================================
-            // DISPLAY → PDF COORDINATES
-            // =================================================
+            // ------------------------------------------------
+            // GET ACTUAL DISPLAYED PAGE SIZE
+            // ------------------------------------------------
 
-            const scaleX =
-                pageSize.width /
-                displayPageWidth;
+            const rect =
+                pageContainerRef.current.getBoundingClientRect();
 
+            if (!rect.width || !rect.height) {
+                throw new Error("PDF page dimensions are invalid.");
+            }
 
-            const scaleY =
-                pageSize.height /
-                displayPageHeight;
+            // ------------------------------------------------
+            // DISPLAY COORDINATES TO PDF COORDINATES
+            // ------------------------------------------------
 
+            const scaleX = pageSize.width / rect.width;
+            const scaleY = pageSize.height / rect.height;
 
-            const pdfX =
-                cropBox.left *
-                scaleX;
+            const pdfX = cropBox.left * scaleX;
 
+            const pdfYFromTop = cropBox.top * scaleY;
 
-            // Browser uses TOP → DOWN.
-            // PDFBox uses BOTTOM → UP.
+            const pdfWidth = cropBox.width * scaleX;
+            const pdfHeight = cropBox.height * scaleY;
 
-            const pdfYFromTop =
-                cropBox.top *
-                scaleY;
-
-
-            const pdfWidth =
-                cropBox.width *
-                scaleX;
-
-
-            const pdfHeight =
-                cropBox.height *
-                scaleY;
-
-
+            // PDFBox uses bottom-left origin.
             const pdfY =
-                pageSize.height -
-                pdfYFromTop -
-                pdfHeight;
+                pageSize.height - pdfYFromTop - pdfHeight;
 
+            if (
+                pdfX < 0 ||
+                pdfY < 0 ||
+                pdfWidth <= 0 ||
+                pdfHeight <= 0
+            ) {
+                throw new Error("Invalid crop dimensions.");
+            }
 
-            // =================================================
-            // OUTPUT FILE
-            // =================================================
+            // ------------------------------------------------
+            // UNIQUE OUTPUT FILENAME
+            // ------------------------------------------------
 
-            let outputFileName =
-                `cropped-page-${pageNumber}.pdf`;
+            const outputFileName =
+                `cropped-page-${pageNumber}-${Date.now()}.pdf`;
 
+            // ------------------------------------------------
+            // REQUEST PARAMETERS
+            // ------------------------------------------------
 
-            // =================================================
-            // REQUEST
-            // =================================================
+            const params = new URLSearchParams();
 
-            const params =
-                new URLSearchParams();
-
-
-            params.append(
-                "pageNumber",
-                pageNumber
-            );
-
-
-            params.append(
-                "x",
-                pdfX.toFixed(2)
-            );
-
-
-            params.append(
-                "y",
-                pdfY.toFixed(2)
-            );
-
-
-            params.append(
-                "width",
-                pdfWidth.toFixed(2)
-            );
-
-
-            params.append(
-                "height",
-                pdfHeight.toFixed(2)
-            );
-
-
-            params.append(
-                "outputFileName",
-                outputFileName
-            );
-
+            params.append("pageNumber", String(pageNumber));
+            params.append("x", pdfX.toFixed(2));
+            params.append("y", pdfY.toFixed(2));
+            params.append("width", pdfWidth.toFixed(2));
+            params.append("height", pdfHeight.toFixed(2));
+            params.append("outputFileName", outputFileName);
 
             const url =
-                `${API_BASE_URL}/api/pdfs/crop/${selectedPdf}?${params.toString()}`;
+                `${API_BASE_URL}/api/pdfs/crop/${encodeURIComponent(selectedPdf)}?${params.toString()}`;
 
+            console.log("Crop request:", {
+                url,
+                pageNumber,
+                x: pdfX,
+                y: pdfY,
+                width: pdfWidth,
+                height: pdfHeight
+            });
 
-            console.log(
-                "Crop request:",
-                {
-                    pageNumber,
-                    x: pdfX,
-                    y: pdfY,
-                    width: pdfWidth,
-                    height: pdfHeight
-                }
-            );
+            // ------------------------------------------------
+            // SEND REQUEST WITH GUEST COOKIE
+            // ------------------------------------------------
 
+            const response = await fetch(url, {
+                method: "POST",
+                credentials: "include"
+            });
 
-            // =================================================
-            // SEND REQUEST
-            // =================================================
-
-            const response =
-                await fetch(
-                    url,
-                    {
-                        method: "POST"
-                    }
-                );
-
-
-            const text =
-                await response.text();
-
+            const responseText = await response.text();
 
             let result = null;
 
-
             try {
-
-                result =
-                    JSON.parse(text);
-
+                result = JSON.parse(responseText);
             } catch {
-
                 result = null;
-
             }
 
-
             if (!response.ok) {
-
                 throw new Error(
                     result?.message ||
                     result?.error ||
-                    text ||
-                    "PDF cropping failed"
+                    responseText ||
+                    `Crop failed with status ${response.status}`
                 );
             }
 
-
-            // =================================================
-            // SUCCESS
-            // =================================================
+            // ------------------------------------------------
+            // GET GENERATED FILENAME
+            // ------------------------------------------------
 
             const generatedFileName =
                 result?.fileName ||
                 outputFileName;
 
-
-            setResultFileName(
-                generatedFileName
-            );
-
+            setResultFileName(generatedFileName);
 
             setMessage(
-                result?.message ||
-                "PDF cropped successfully!"
+                result?.message || "PDF cropped successfully!"
             );
-
 
             if (onSuccess) {
                 onSuccess();
@@ -914,15 +590,10 @@ function PdfCrop({
 
         } catch (err) {
 
-            console.error(
-                "Crop PDF error:",
-                err
-            );
-
+            console.error("Crop PDF error:", err);
 
             setError(
-                err.message ||
-                "PDF cropping failed"
+                err.message || "PDF cropping failed."
             );
 
         } finally {
@@ -931,61 +602,85 @@ function PdfCrop({
         }
     };
 
-
     // ========================================================
-    // DOWNLOAD
+    // DOWNLOAD CROPPED PDF
     // ========================================================
 
-    const handleDownload = () => {
+    const handleDownload = async () => {
 
-        if (!resultFileName) {
-            return;
+        if (!resultFileName) return;
+
+        try {
+
+            const downloadUrl =
+                `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(resultFileName)}`;
+
+            const response = await fetch(downloadUrl, {
+                method: "GET",
+                credentials: "include"
+            });
+
+            if (!response.ok) {
+                throw new Error(
+                    `Download failed. HTTP ${response.status}`
+                );
+            }
+
+            const blob = await response.blob();
+
+            const blobUrl = URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = blobUrl;
+            link.download = resultFileName;
+
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            URL.revokeObjectURL(blobUrl);
+
+        } catch (err) {
+
+            console.error("Download error:", err);
+
+            setError(
+                err.message || "Unable to download cropped PDF."
+            );
         }
-
-
-        const downloadUrl =
-            `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(
-                resultFileName
-            )}`;
-
-
-        const link =
-            document.createElement("a");
-
-
-        link.href =
-            downloadUrl;
-
-
-        link.download =
-            resultFileName;
-
-
-        document.body.appendChild(link);
-
-        link.click();
-
-        document.body.removeChild(link);
     };
-
 
     // ========================================================
     // BACK HOME
     // ========================================================
 
     const handleBackHome = () => {
-
         if (onBackHome) {
             onBackHome();
         }
     };
 
+    // ========================================================
+    // PAGE NAVIGATION
+    // ========================================================
+
+    const changePage = (newPage) => {
+
+        setPageNumber(newPage);
+        setCropBox(null);
+        setPageSize({ width: 0, height: 0 });
+
+        setMessage("");
+        setError("");
+    };
 
     // ========================================================
     // RENDER
     // ========================================================
 
     return (
+
         <div
             className="featurePage"
             onMouseMove={handleMouseMove}
@@ -993,15 +688,11 @@ function PdfCrop({
             onMouseLeave={handleMouseUp}
         >
 
-            {/* =================================================
-                HEADER
-            ================================================= */}
+            {/* HEADER */}
 
             <div className="featureHeader">
 
-                <h1>
-                    ✂️ Crop PDF
-                </h1>
+                <h1>✂️ Crop PDF</h1>
 
                 <p>
                     Select the area you want to keep.
@@ -1010,26 +701,17 @@ function PdfCrop({
 
             </div>
 
-
-            {/* =================================================
-                PDF SELECT
-            ================================================= */}
-
             <div className="featureCard">
+
+                {/* PDF SELECT */}
 
                 <div className="formGroup">
 
-                    <label>
-                        Select PDF
-                    </label>
+                    <label>Select PDF</label>
 
                     <select
                         value={selectedPdf}
-                        onChange={(e) =>
-                            setSelectedPdf(
-                                e.target.value
-                            )
-                        }
+                        onChange={(e) => setSelectedPdf(e.target.value)}
                     >
 
                         <option value="">
@@ -1051,10 +733,7 @@ function PdfCrop({
 
                 </div>
 
-
-                {/* =================================================
-                    PAGE CONTROLS
-                ================================================= */}
+                {/* PAGE CONTROLS */}
 
                 {pdfUrl && (
 
@@ -1062,8 +741,7 @@ function PdfCrop({
                         style={{
                             display: "flex",
                             alignItems: "center",
-                            justifyContent:
-                                "space-between",
+                            justifyContent: "space-between",
                             gap: "15px",
                             marginBottom: "20px",
                             flexWrap: "wrap"
@@ -1071,63 +749,26 @@ function PdfCrop({
                     >
 
                         <div>
-
-                            <strong>
-                                Page:
-                            </strong>
-
-                            {" "}
-
-                            {pageNumber}
-
-                            {" / "}
-
-                            {numPages}
-
+                            <strong>Page:</strong>{" "}
+                            {pageNumber} / {numPages || "..."}
                         </div>
 
-
-                        <div
-                            style={{
-                                display: "flex",
-                                gap: "10px"
-                            }}
-                        >
+                        <div style={{ display: "flex", gap: "10px" }}>
 
                             <button
+                                type="button"
                                 className="primaryButton"
-                                disabled={
-                                    pageNumber <= 1
-                                }
-                                onClick={() => {
-
-                                    setPageNumber(
-                                        pageNumber - 1
-                                    );
-
-                                    setCropBox(null);
-
-                                }}
+                                disabled={pageNumber <= 1 || !numPages}
+                                onClick={() => changePage(pageNumber - 1)}
                             >
                                 ← Previous
                             </button>
 
-
                             <button
+                                type="button"
                                 className="primaryButton"
-                                disabled={
-                                    pageNumber >=
-                                    numPages
-                                }
-                                onClick={() => {
-
-                                    setPageNumber(
-                                        pageNumber + 1
-                                    );
-
-                                    setCropBox(null);
-
-                                }}
+                                disabled={pageNumber >= numPages || !numPages}
+                                onClick={() => changePage(pageNumber + 1)}
                             >
                                 Next →
                             </button>
@@ -1138,10 +779,7 @@ function PdfCrop({
 
                 )}
 
-
-                {/* =================================================
-                    INSTRUCTIONS
-                ================================================= */}
+                {/* INSTRUCTIONS */}
 
                 {pdfUrl && (
 
@@ -1150,32 +788,19 @@ function PdfCrop({
                             padding: "12px 16px",
                             marginBottom: "18px",
                             borderRadius: "10px",
-                            background:
-                                "rgba(59,130,246,0.08)"
+                            background: "rgba(59,130,246,0.08)"
                         }}
                     >
-
-                        🖱️ <strong>
-                        Drag
-                    </strong>{" "}
-                        on the PDF to select an area.
-
+                        🖱️ <strong>Drag</strong> on the PDF to select an area.
                         <br />
-
                         ↔️ Drag the selected box to move it.
-
                         <br />
-
                         ⤢ Drag the corners to resize it.
-
                     </div>
 
                 )}
 
-
-                {/* =================================================
-                    PDF VIEWER
-                ================================================= */}
+                {/* PDF VIEWER */}
 
                 {pdfUrl && (
 
@@ -1190,59 +815,45 @@ function PdfCrop({
                         <div
                             style={{
                                 display: "flex",
-                                justifyContent:
-                                    "center",
-                                minWidth:
-                                displayPageWidth
+                                justifyContent: "center",
+                                minWidth: `${displayPageWidth}px`
                             }}
                         >
 
                             <div
-                                ref={
-                                    pageContainerRef
-                                }
+                                ref={pageContainerRef}
+                                onMouseDown={handlePageMouseDown}
                                 style={{
-                                    position:
-                                        "relative",
-                                    width:
-                                    displayPageWidth,
-                                    height:
-                                    displayPageHeight,
-                                    cursor:
-                                        cropBox
-                                            ? "default"
-                                            : "crosshair",
-                                    userSelect:
-                                        "none"
+                                    position: "relative",
+                                    width: `${displayPageWidth}px`,
+                                    height: `${displayPageHeight}px`,
+                                    cursor: cropBox ? "default" : "crosshair",
+                                    userSelect: "none",
+                                    background: "#ffffff",
+                                    flexShrink: 0
                                 }}
-                                onMouseDown={
-                                    handlePageMouseDown
-                                }
                             >
 
                                 <Document
-                                    file={pdfUrl}
-                                    onLoadSuccess={
-                                        handleDocumentLoadSuccess
-                                    }
+                                    file={{
+                                        url: pdfUrl,
+                                        withCredentials: true
+                                    }}
+                                    onLoadSuccess={handleDocumentLoadSuccess}
+                                    onLoadError={handleDocumentLoadError}
                                     loading={
                                         <div
                                             style={{
-                                                padding:
-                                                    "50px",
-                                                textAlign:
-                                                    "center"
+                                                padding: "50px",
+                                                textAlign: "center"
                                             }}
                                         >
                                             ⏳ Loading PDF...
                                         </div>
                                     }
                                     error={
-                                        <div
-                                            className="errorMessage"
-                                        >
-                                            ❌ Unable to load
-                                            PDF.
+                                        <div className="errorMessage">
+                                            ❌ Unable to load PDF.
                                         </div>
                                     }
                                 >
@@ -1253,208 +864,138 @@ function PdfCrop({
                                         renderTextLayer={false}
                                         renderAnnotationLayer={false}
                                         onLoadSuccess={handlePageLoadSuccess}
+                                        onRenderError={(err) => {
+                                            console.error("Page render error:", err);
+                                            setError("Unable to render this PDF page.");
+                                        }}
                                     />
 
                                 </Document>
 
-
-                                {/* =================================================
-                                    DARK OVERLAY
-                                ================================================= */}
+                                {/* DARK OVERLAY AROUND CROP BOX */}
 
                                 {cropBox && (
 
-                                    <>
+                                    <div
+                                        style={{
+                                            position: "absolute",
+                                            inset: 0,
+                                            pointerEvents: "none",
+                                            zIndex: 2
+                                        }}
+                                    >
+
+                                        {/* TOP */}
+
                                         <div
                                             style={{
-                                                position:
-                                                    "absolute",
-                                                inset: 0,
-                                                background:
-                                                    "rgba(0,0,0,0.45)",
-                                                pointerEvents:
-                                                    "none",
-                                                clipPath:
-                                                    `polygon(
-                                                        0% 0%,
-                                                        100% 0%,
-                                                        100% 100%,
-                                                        0% 100%,
-                                                        0% 0%,
-                                                        ${(cropBox.left / displayPageWidth) * 100}% ${(cropBox.top / displayPageHeight) * 100}%,
-                                                        ${(cropBox.left / displayPageWidth) * 100}% ${((cropBox.top + cropBox.height) / displayPageHeight) * 100}%,
-                                                        ${((cropBox.left + cropBox.width) / displayPageWidth) * 100}% ${((cropBox.top + cropBox.height) / displayPageHeight) * 100}%,
-                                                        ${((cropBox.left + cropBox.width) / displayPageWidth) * 100}% ${(cropBox.top / displayPageHeight) * 100}%
-                                                    )`
+                                                position: "absolute",
+                                                top: 0,
+                                                left: 0,
+                                                right: 0,
+                                                height: `${cropBox.top}px`,
+                                                background: "rgba(0,0,0,0.45)"
                                             }}
                                         />
-                                    </>
+
+                                        {/* BOTTOM */}
+
+                                        <div
+                                            style={{
+                                                position: "absolute",
+                                                top: `${cropBox.top + cropBox.height}px`,
+                                                left: 0,
+                                                right: 0,
+                                                bottom: 0,
+                                                background: "rgba(0,0,0,0.45)"
+                                            }}
+                                        />
+
+                                        {/* LEFT */}
+
+                                        <div
+                                            style={{
+                                                position: "absolute",
+                                                top: `${cropBox.top}px`,
+                                                left: 0,
+                                                width: `${cropBox.left}px`,
+                                                height: `${cropBox.height}px`,
+                                                background: "rgba(0,0,0,0.45)"
+                                            }}
+                                        />
+
+                                        {/* RIGHT */}
+
+                                        <div
+                                            style={{
+                                                position: "absolute",
+                                                top: `${cropBox.top}px`,
+                                                left: `${cropBox.left + cropBox.width}px`,
+                                                right: 0,
+                                                height: `${cropBox.height}px`,
+                                                background: "rgba(0,0,0,0.45)"
+                                            }}
+                                        />
+
+                                    </div>
 
                                 )}
 
-
-                                {/* =================================================
-                                    CROP SELECTION
-                                ================================================= */}
+                                {/* CROP SELECTION */}
 
                                 {cropBox && (
 
                                     <div
                                         className="cropSelection"
-                                        onMouseDown={
-                                            handleCropMouseDown
-                                        }
+                                        onMouseDown={handleCropMouseDown}
                                         style={{
-                                            position:
-                                                "absolute",
-                                            left:
-                                            cropBox.left,
-                                            top:
-                                            cropBox.top,
-                                            width:
-                                            cropBox.width,
-                                            height:
-                                            cropBox.height,
-                                            border:
-                                                "2px solid #2563eb",
-                                            boxSizing:
-                                                "border-box",
-                                            cursor:
-                                                "move",
-                                            background:
-                                                "transparent"
+                                            position: "absolute",
+                                            left: `${cropBox.left}px`,
+                                            top: `${cropBox.top}px`,
+                                            width: `${cropBox.width}px`,
+                                            height: `${cropBox.height}px`,
+                                            border: "2px solid #2563eb",
+                                            boxSizing: "border-box",
+                                            cursor: "move",
+                                            background: "transparent",
+                                            zIndex: 3
                                         }}
                                     >
 
-                                        {/* Top Left */}
+                                        {/* TOP LEFT */}
 
                                         <span
-                                            onMouseDown={
-                                                (e) =>
-                                                    handleResizeStart(
-                                                        e,
-                                                        "top-left"
-                                                    )
+                                            onMouseDown={(e) =>
+                                                handleResizeStart(e, "top-left")
                                             }
-                                            style={{
-                                                position:
-                                                    "absolute",
-                                                width:
-                                                    "14px",
-                                                height:
-                                                    "14px",
-                                                left:
-                                                    "-7px",
-                                                top:
-                                                    "-7px",
-                                                background:
-                                                    "#ffffff",
-                                                border:
-                                                    "2px solid #2563eb",
-                                                borderRadius:
-                                                    "50%",
-                                                cursor:
-                                                    "nwse-resize"
-                                            }}
+                                            style={handleStyle("nwse-resize", "-7px", "-7px")}
                                         />
 
-
-                                        {/* Top Right */}
+                                        {/* TOP RIGHT */}
 
                                         <span
-                                            onMouseDown={
-                                                (e) =>
-                                                    handleResizeStart(
-                                                        e,
-                                                        "top-right"
-                                                    )
+                                            onMouseDown={(e) =>
+                                                handleResizeStart(e, "top-right")
                                             }
-                                            style={{
-                                                position:
-                                                    "absolute",
-                                                width:
-                                                    "14px",
-                                                height:
-                                                    "14px",
-                                                right:
-                                                    "-7px",
-                                                top:
-                                                    "-7px",
-                                                background:
-                                                    "#ffffff",
-                                                border:
-                                                    "2px solid #2563eb",
-                                                borderRadius:
-                                                    "50%",
-                                                cursor:
-                                                    "nesw-resize"
-                                            }}
+                                            style={handleStyle("nesw-resize", "-7px", undefined, "-7px")}
                                         />
 
-
-                                        {/* Bottom Left */}
+                                        {/* BOTTOM LEFT */}
 
                                         <span
-                                            onMouseDown={
-                                                (e) =>
-                                                    handleResizeStart(
-                                                        e,
-                                                        "bottom-left"
-                                                    )
+                                            onMouseDown={(e) =>
+                                                handleResizeStart(e, "bottom-left")
                                             }
-                                            style={{
-                                                position:
-                                                    "absolute",
-                                                width:
-                                                    "14px",
-                                                height:
-                                                    "14px",
-                                                left:
-                                                    "-7px",
-                                                bottom:
-                                                    "-7px",
-                                                background:
-                                                    "#ffffff",
-                                                border:
-                                                    "2px solid #2563eb",
-                                                borderRadius:
-                                                    "50%",
-                                                cursor:
-                                                    "nesw-resize"
-                                            }}
+                                            style={handleStyle("nesw-resize", undefined, "-7px", "-7px")}
                                         />
 
-
-                                        {/* Bottom Right */}
+                                        {/* BOTTOM RIGHT */}
 
                                         <span
-                                            onMouseDown={
-                                                (e) =>
-                                                    handleResizeStart(
-                                                        e,
-                                                        "bottom-right"
-                                                    )
+                                            onMouseDown={(e) =>
+                                                handleResizeStart(e, "bottom-right")
                                             }
-                                            style={{
-                                                position:
-                                                    "absolute",
-                                                width:
-                                                    "14px",
-                                                height:
-                                                    "14px",
-                                                right:
-                                                    "-7px",
-                                                bottom:
-                                                    "-7px",
-                                                background:
-                                                    "#ffffff",
-                                                border:
-                                                    "2px solid #2563eb",
-                                                borderRadius:
-                                                    "50%",
-                                                cursor:
-                                                    "nwse-resize"
-                                            }}
+                                            style={handleStyle("nwse-resize", undefined, undefined, "-7px")}
                                         />
 
                                     </div>
@@ -1469,36 +1010,29 @@ function PdfCrop({
 
                 )}
 
+                {/* LOADING STATUS */}
 
-                {/* =================================================
-                    MESSAGES
-                ================================================= */}
+                {loadingPdf && (
+                    <p>Loading PDF...</p>
+                )}
+
+                {/* ERROR */}
 
                 {error && (
-
                     <div className="errorMessage">
-
                         ❌ {error}
-
                     </div>
-
                 )}
 
+                {/* SUCCESS */}
 
                 {message && (
-
                     <div className="successMessage">
-
                         ✅ {message}
-
                     </div>
-
                 )}
 
-
-                {/* =================================================
-                    ACTION BUTTONS
-                ================================================= */}
+                {/* ACTION BUTTONS */}
 
                 {pdfUrl && (
 
@@ -1512,76 +1046,70 @@ function PdfCrop({
                     >
 
                         <button
+                            type="button"
                             className="primaryButton"
-                            onClick={
-                                handleCropPdf
-                            }
+                            onClick={handleCropPdf}
                             disabled={
                                 cropping ||
-                                !cropBox
+                                !cropBox ||
+                                !numPages
                             }
                         >
-
                             {cropping
                                 ? "⏳ Cropping..."
                                 : "✂️ Crop PDF"}
-
                         </button>
 
-
                         <button
+                            type="button"
                             className="primaryButton"
-                            onClick={
-                                handleClearCrop
-                            }
-                            disabled={
-                                cropping ||
-                                !cropBox
-                            }
+                            onClick={handleClearCrop}
+                            disabled={cropping || !cropBox}
                         >
-
                             🔄 Clear Selection
-
                         </button>
 
                     </div>
 
                 )}
 
-
-                {/* =================================================
-                    DOWNLOAD
-                ================================================= */}
+                {/* DOWNLOAD */}
 
                 {resultFileName && (
 
                     <div
                         className="resultActions"
-                        style={{
-                            marginTop: "20px"
-                        }}
+                        style={{ marginTop: "20px" }}
                     >
 
                         <button
+                            type="button"
                             className="downloadButton"
-                            onClick={
-                                handleDownload
-                            }
+                            onClick={handleDownload}
                         >
-
                             ⬇️ Download Cropped PDF
-
                         </button>
 
-
                         <p className="resultFileName">
-
                             📄 {resultFileName}
-
                         </p>
 
                     </div>
 
+                )}
+
+                {/* BACK BUTTON */}
+
+                {onBackHome && (
+                    <div style={{ marginTop: "20px" }}>
+                        <button
+                            type="button"
+                            className="primaryButton"
+                            onClick={handleBackHome}
+                        >
+                            ← Back Home
+                        </button>
+                    </div>
                 )}
 
             </div>
@@ -1590,5 +1118,26 @@ function PdfCrop({
     );
 }
 
+// ============================================================
+// CROP HANDLE STYLE
+// ============================================================
+
+function handleStyle(cursor, top, left, right) {
+
+    return {
+        position: "absolute",
+        width: "14px",
+        height: "14px",
+        top,
+        left,
+        right,
+        bottom: top === undefined ? "-7px" : undefined,
+        background: "#ffffff",
+        border: "2px solid #2563eb",
+        borderRadius: "50%",
+        cursor,
+        boxSizing: "border-box"
+    };
+}
 
 export default PdfCrop;
