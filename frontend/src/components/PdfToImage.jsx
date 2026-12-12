@@ -1,22 +1,30 @@
+
 import { useState } from "react";
 
-function PdfToImage({ pdfList, onConversionSuccess }) {
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
+function PdfToImage({
+    pdfList = [],
+    onConversionSuccess
+}) {
     const [selectedPdf, setSelectedPdf] = useState("");
     const [outputFolder, setOutputFolder] =
         useState("pdf_images");
 
     const [loading, setLoading] = useState(false);
+    const [downloading, setDownloading] = useState(false);
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
-    const [downloadReady, setDownloadReady] = useState(false);
-
+    const [resultFileName, setResultFileName] =
+        useState("");
 
     const convertPdfToImages = async () => {
-
         setMessage("");
         setError("");
-        setDownloadReady(false);
+        setResultFileName("");
 
         if (!selectedPdf) {
             setError("Please select a PDF.");
@@ -24,90 +32,112 @@ function PdfToImage({ pdfList, onConversionSuccess }) {
         }
 
         if (!outputFolder.trim()) {
-            setError("Please enter an output folder.");
+            setError("Please enter an output folder name.");
             return;
         }
 
         setLoading(true);
 
         try {
-
             const formData = new URLSearchParams();
-
-            formData.append(
-                "outputFolder",
-                outputFolder
-            );
+            formData.append("outputFolder", outputFolder.trim());
 
             const response = await fetch(
-                `http://localhost:8080/api/pdfs/pdf-to-images/${selectedPdf}`,
+                `${API_BASE_URL}/api/pdfs/pdf-to-images/${selectedPdf}`,
                 {
                     method: "POST",
                     headers: {
                         "Content-Type":
                             "application/x-www-form-urlencoded"
                     },
+                    credentials: "include",
                     body: formData
                 }
             );
 
-            const result = await response.text();
+            const result = await response.json();
 
             if (!response.ok) {
-                throw new Error(result);
+                throw new Error(
+                    result.message || "Conversion failed."
+                );
             }
 
-            setMessage(result);
-            setDownloadReady(true);
+            setMessage(
+                result.message || "Conversion completed successfully."
+            );
+
+            setResultFileName(result.fileName);
 
             if (onConversionSuccess) {
                 onConversionSuccess();
             }
 
         } catch (err) {
-
-            console.error(
-                "PDF to image error:",
-                err
-            );
-
+            console.error("PDF to image error:", err);
             setError(
-                err.message ||
-                "Error converting PDF to images."
+                err.message || "Error converting PDF to images."
             );
-
         } finally {
-
             setLoading(false);
-
         }
     };
 
+    const downloadImages = async () => {
+        if (!resultFileName) return;
+
+        setDownloading(true);
+        setError("");
+
+        try {
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/download-images/${encodeURIComponent(resultFileName)}`,
+                {
+                    method: "GET",
+                    credentials: "include"
+                }
+            );
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(
+                    errorText || "Unable to download ZIP file."
+                );
+            }
+
+            const blob = await response.blob();
+            const downloadUrl = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+            link.href = downloadUrl;
+            link.download = resultFileName;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(downloadUrl);
+
+        } catch (err) {
+            console.error("ZIP download error:", err);
+            setError(
+                err.message || "Unable to download images."
+            );
+        } finally {
+            setDownloading(false);
+        }
+    };
 
     return (
-
         <div className="featureContainer">
 
             <div className="featureHeader">
-
-                <h1>
-                    🖼️ PDF to Images
-                </h1>
-
-                <p>
-                    Convert PDF pages into image files.
-                </p>
-
+                <h1>🖼️ PDF to Images</h1>
+                <p>Convert PDF pages into PNG images.</p>
             </div>
 
-
-            {/* Select PDF */}
-
             <div className="formGroup">
-
-                <label>
-                    📄 Select PDF
-                </label>
+                <label>📄 Select PDF</label>
 
                 <select
                     value={selectedPdf}
@@ -115,34 +145,23 @@ function PdfToImage({ pdfList, onConversionSuccess }) {
                         setSelectedPdf(e.target.value)
                     }
                 >
-
                     <option value="">
                         -- Select a PDF --
                     </option>
 
                     {pdfList.map((pdf) => (
-
                         <option
                             key={pdf.id}
                             value={pdf.id}
                         >
                             {pdf.fileName}
                         </option>
-
                     ))}
-
                 </select>
-
             </div>
 
-
-            {/* Output Folder */}
-
             <div className="formGroup">
-
-                <label>
-                    📁 Output Folder
-                </label>
+                <label>📁 Output Folder Name</label>
 
                 <input
                     type="text"
@@ -152,73 +171,45 @@ function PdfToImage({ pdfList, onConversionSuccess }) {
                     }
                     placeholder="pdf_images"
                 />
-
             </div>
-
-
-            {/* Convert */}
 
             <button
                 className="primaryButton"
                 onClick={convertPdfToImages}
-                disabled={loading}
+                disabled={loading || downloading}
             >
-
                 {loading
                     ? "🖼️ Converting..."
-                    : "🖼️ Convert PDF to Images"
-                }
-
+                    : "🖼️ Convert PDF to Images"}
             </button>
 
-
-            {/* Success */}
-
             {message && (
-
                 <div className="successMessage">
-
                     ✅ {message}
 
-                    {downloadReady && (
-
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
-
-                            <a
-                                href={`http://localhost:8080/api/pdfs/download-images?folder=${encodeURIComponent(outputFolder)}`}
-                                download
+                    {resultFileName && (
+                        <div style={{ marginTop: "15px" }}>
+                            <button
                                 className="downloadButton"
+                                onClick={downloadImages}
+                                disabled={downloading}
                             >
-                                ⬇️ Download Images
-                            </a>
-
+                                {downloading
+                                    ? "Preparing download..."
+                                    : "⬇️ Download Images ZIP"}
+                            </button>
                         </div>
-
                     )}
-
                 </div>
-
             )}
 
-
-            {/* Error */}
-
             {error && (
-
                 <div className="errorMessage">
-
                     ❌ {error}
-
                 </div>
-
             )}
 
         </div>
-
     );
 }
 
