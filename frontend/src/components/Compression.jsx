@@ -1,6 +1,12 @@
+
 import { useState } from "react";
 
-function Compression({ pdfList, onCompressionSuccess }) {
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
+
+function Compression({ pdfList = [], onCompressionSuccess }) {
 
     const [selectedPdf, setSelectedPdf] = useState("");
     const [outputFileName, setOutputFileName] =
@@ -9,56 +15,83 @@ function Compression({ pdfList, onCompressionSuccess }) {
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
-    const [downloadReady, setDownloadReady] = useState(false);
+    const [resultFileName, setResultFileName] = useState("");
 
+    // ========================================================
+    // COMPRESS PDF
+    // ========================================================
 
     const compressPdf = async () => {
 
         setMessage("");
         setError("");
-        setDownloadReady(false);
+        setResultFileName("");
 
         if (!selectedPdf) {
             setError("Please select a PDF.");
             return;
         }
 
-        if (!outputFileName.trim()) {
+        let fileName = outputFileName.trim();
+
+        if (!fileName) {
             setError("Please enter an output file name.");
             return;
+        }
+
+        if (!fileName.toLowerCase().endsWith(".pdf")) {
+            fileName += ".pdf";
         }
 
         setLoading(true);
 
         try {
 
-            const formData = new URLSearchParams();
+            const params = new URLSearchParams();
 
-            formData.append(
-                "outputFileName",
-                outputFileName
-            );
+            params.append("outputFileName", fileName);
 
-            const response = await fetch(
-                `http://localhost:8080/api/pdfs/compress/${selectedPdf}`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type":
-                            "application/x-www-form-urlencoded"
-                    },
-                    body: formData
-                }
-            );
+            const url =
+                `${API_BASE_URL}/api/pdfs/compress/${encodeURIComponent(selectedPdf)}`;
 
-            const result = await response.text();
+            console.log("Compression request:", url);
 
-            if (!response.ok) {
-                throw new Error(result);
+            const response = await fetch(url, {
+                method: "POST",
+                credentials: "include",
+                headers: {
+                    "Content-Type": "application/x-www-form-urlencoded"
+                },
+                body: params.toString()
+            });
+
+            const responseText = await response.text();
+
+            let result = null;
+
+            try {
+                result = JSON.parse(responseText);
+            } catch {
+                result = null;
             }
 
-            setMessage(result);
-            setDownloadReady(true);
+            if (!response.ok) {
+                throw new Error(
+                    result?.message ||
+                    result?.error ||
+                    responseText ||
+                    `Compression failed. HTTP ${response.status}`
+                );
+            }
+
+            const generatedFileName =
+                result?.fileName || fileName;
+
+            setResultFileName(generatedFileName);
+
+            setMessage(
+                result?.message || "PDF compressed successfully!"
+            );
 
             if (onCompressionSuccess) {
                 onCompressionSuccess();
@@ -66,23 +99,72 @@ function Compression({ pdfList, onCompressionSuccess }) {
 
         } catch (err) {
 
-            console.error(
-                "Compression error:",
-                err
-            );
+            console.error("Compression error:", err);
 
             setError(
-                err.message ||
-                "Error compressing PDF."
+                err.message || "Error compressing PDF."
             );
 
         } finally {
 
             setLoading(false);
-
         }
     };
 
+    // ========================================================
+    // DOWNLOAD COMPRESSED PDF
+    // ========================================================
+
+    const downloadCompressedPdf = async () => {
+
+        if (!resultFileName) return;
+
+        try {
+
+            setError("");
+
+            const downloadUrl =
+                `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(resultFileName)}`;
+
+            const response = await fetch(downloadUrl, {
+                method: "GET",
+                credentials: "include"
+            });
+
+            if (!response.ok) {
+                throw new Error(
+                    `Download failed. HTTP ${response.status}`
+                );
+            }
+
+            const blob = await response.blob();
+
+            const blobUrl = URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = blobUrl;
+            link.download = resultFileName;
+
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            URL.revokeObjectURL(blobUrl);
+
+        } catch (err) {
+
+            console.error("Compression download error:", err);
+
+            setError(
+                err.message || "Unable to download compressed PDF."
+            );
+        }
+    };
+
+    // ========================================================
+    // RENDER
+    // ========================================================
 
     return (
 
@@ -90,9 +172,7 @@ function Compression({ pdfList, onCompressionSuccess }) {
 
             <div className="featureHeader">
 
-                <h1>
-                    🗜️ Compress PDF
-                </h1>
+                <h1>🗜️ Compress PDF</h1>
 
                 <p>
                     Reduce the size of your PDF document.
@@ -100,20 +180,21 @@ function Compression({ pdfList, onCompressionSuccess }) {
 
             </div>
 
-
-            {/* Select PDF */}
+            {/* SELECT PDF */}
 
             <div className="formGroup">
 
-                <label>
-                    📄 Select PDF
-                </label>
+                <label>📄 Select PDF</label>
 
                 <select
                     value={selectedPdf}
-                    onChange={(e) =>
-                        setSelectedPdf(e.target.value)
-                    }
+                    onChange={(e) => {
+                        setSelectedPdf(e.target.value);
+                        setMessage("");
+                        setError("");
+                        setResultFileName("");
+                    }}
+                    disabled={loading}
                 >
 
                     <option value="">
@@ -135,14 +216,11 @@ function Compression({ pdfList, onCompressionSuccess }) {
 
             </div>
 
-
-            {/* Output file */}
+            {/* OUTPUT FILE NAME */}
 
             <div className="formGroup">
 
-                <label>
-                    💾 Output File Name
-                </label>
+                <label>💾 Output File Name</label>
 
                 <input
                     type="text"
@@ -151,50 +229,53 @@ function Compression({ pdfList, onCompressionSuccess }) {
                         setOutputFileName(e.target.value)
                     }
                     placeholder="compressed.pdf"
+                    disabled={loading}
                 />
 
             </div>
 
-
-            {/* Compress button */}
+            {/* COMPRESS BUTTON */}
 
             <button
+                type="button"
                 className="primaryButton"
                 onClick={compressPdf}
-                disabled={loading}
+                disabled={loading || !selectedPdf}
             >
 
                 {loading
-                    ? "🗜️ Compressing..."
+                    ? "⏳ Compressing..."
                     : "🗜️ Compress PDF"
                 }
 
             </button>
 
-
-            {/* Success */}
+            {/* SUCCESS */}
 
             {message && (
 
-                <div className="successMessage">
+                <div
+                    className="successMessage"
+                    style={{ marginTop: "15px" }}
+                >
 
                     ✅ {message}
 
-                    {downloadReady && (
+                    {resultFileName && (
 
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
+                        <div style={{ marginTop: "15px" }}>
 
-                            <a
-                                href={`http://localhost:8080/api/pdfs/download-file/${outputFileName}`}
-                                download
+                            <button
+                                type="button"
                                 className="downloadButton"
+                                onClick={downloadCompressedPdf}
                             >
                                 ⬇️ Download Compressed PDF
-                            </a>
+                            </button>
+
+                            <p className="resultFileName">
+                                📄 {resultFileName}
+                            </p>
 
                         </div>
 
@@ -204,23 +285,21 @@ function Compression({ pdfList, onCompressionSuccess }) {
 
             )}
 
-
-            {/* Error */}
+            {/* ERROR */}
 
             {error && (
 
-                <div className="errorMessage">
-
+                <div
+                    className="errorMessage"
+                    style={{ marginTop: "15px" }}
+                >
                     ❌ {error}
-
                 </div>
 
             )}
 
         </div>
-
     );
-
 }
 
 export default Compression;
