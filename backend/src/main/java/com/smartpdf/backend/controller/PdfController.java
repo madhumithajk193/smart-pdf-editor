@@ -26,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.io.IOException;
 import com.smartpdf.backend.dto.PdfFormFillRequest;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1085,6 +1086,59 @@ public ResponseEntity<?> convertPdfToImages(
                 "message", "Error converting PDF to images: "
                         + (e.getMessage() != null
                         ? e.getMessage() : "Unknown error")));
+    }
+} @GetMapping("/download-images/{fileName:.+}")
+public ResponseEntity<?> downloadImages(
+        @PathVariable String fileName,
+        HttpServletRequest request) {
+
+    Path downloadedPath = null;
+
+    try {
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE);
+
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body("Guest identity is missing.");
+        }
+
+        PdfFile zipFile = pdfRepository
+                .findByFileNameAndGuestId(fileName, guestId)
+                .orElseThrow(() ->
+                        new IOException("ZIP file not found."));
+
+        downloadedPath = storageService.downloadFile(
+                zipFile.getFilePath());
+
+        byte[] fileBytes = Files.readAllBytes(downloadedPath);
+
+        ByteArrayResource resource =
+                new ByteArrayResource(fileBytes);
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(
+                        "application/zip"))
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + fileName + "\"")
+                .contentLength(fileBytes.length)
+                .body(resource);
+
+    } catch (Exception e) {
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest()
+                .body("Unable to download image ZIP: "
+                        + e.getMessage());
+
+    } finally {
+        if (downloadedPath != null) {
+            try {
+                Files.deleteIfExists(downloadedPath);
+            } catch (IOException ignored) {
+            }
+        }
     }
 }
     @PostMapping("/images-to-pdf")
