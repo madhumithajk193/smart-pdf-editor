@@ -1003,32 +1003,58 @@ public ResponseEntity<?> editMetadata(
     }
 }
 
-    @PostMapping("/compress/{id}")
-    public ResponseEntity<?> compressPdf(
-            @PathVariable("id") Long id,
-            @RequestParam("outputFileName") String outputFileName) {
+ 
+@PostMapping("/compress/{id}")
+public ResponseEntity<?> compressPdf(
+        @PathVariable("id") Long id,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
+    try {
 
-            String result = pdfCompressionService.compressPdf(
-                    id,
-                    outputFileName
-            );
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
+        if (guestId == null || guestId.isBlank()) {
             return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error compressing PDF: "
-                                    + e.getMessage()
-                    );
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "message", "Guest identity is missing."
+                    ));
         }
+
+        String result = pdfCompressionService.compressPdf(
+                id,
+                guestId,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message", "PDF compressed successfully!",
+                        "fileName", result
+                )
+        );
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity
+                .badRequest()
+                .body(
+                        Map.of(
+                                "message",
+                                "Error compressing PDF: " +
+                                        (e.getMessage() != null
+                                                ? e.getMessage()
+                                                : "Unknown error")
+                        )
+                );
     }
+}
+
     @PostMapping("/pdf-to-images/{id}")
     public ResponseEntity<?> convertPdfToImages(
             @PathVariable("id") Long id,
