@@ -38,6 +38,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import com.smartpdf.backend.service.BackblazeStorageService;
 import org.springframework.http.ContentDisposition;
+import org.springframework.core.io.ByteArrayResource;
 @RestController
 @RequestMapping("/api/pdfs")
 @CrossOrigin(origins = "*")
