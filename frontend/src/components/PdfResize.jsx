@@ -1,6 +1,10 @@
+
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:8080";
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function PdfResize({ pdfList = [] }) {
     const [selectedPdf, setSelectedPdf] = useState("");
@@ -29,7 +33,8 @@ function PdfResize({ pdfList = [] }) {
 
         if (
             applyTo === "CURRENT" &&
-            (!pageNumber || Number(pageNumber) < 1)
+            (!pageNumber || Number(pageNumber) < 1 ||
+                !Number.isInteger(Number(pageNumber)))
         ) {
             setError("Please enter a valid page number.");
             return;
@@ -55,14 +60,31 @@ function PdfResize({ pdfList = [] }) {
                 );
             }
 
+            // ----------------------------------------------------
+            // RESIZE REQUEST
+            // ----------------------------------------------------
+
             const response = await fetch(
-                `${API_BASE_URL}/api/pdfs/resize/${selectedPdf}?${params.toString()}`,
+                `${API_BASE_URL}/api/pdfs/resize/${encodeURIComponent(selectedPdf)}?${params.toString()}`,
                 {
-                    method: "POST"
+                    method: "POST",
+                    credentials: "include"
                 }
             );
 
-            const data = await response.json();
+            const responseText = await response.text();
+
+            let data = {};
+
+            try {
+                data = responseText
+                    ? JSON.parse(responseText)
+                    : {};
+            } catch {
+                throw new Error(
+                    responseText || "Invalid server response."
+                );
+            }
 
             if (!response.ok) {
                 throw new Error(
@@ -73,49 +95,68 @@ function PdfResize({ pdfList = [] }) {
             }
 
             setMessage(
-                data.message ||
-                "PDF resized successfully!"
+                data.message || "PDF resized successfully!"
             );
 
-            // ====================================================
-            // DOWNLOAD
-            // ====================================================
+            // ----------------------------------------------------
+            // DOWNLOAD RESIZED PDF
+            // ----------------------------------------------------
 
             if (data.downloadUrl) {
-                const downloadUrl =
-                    data.downloadUrl.startsWith("http")
-                        ? data.downloadUrl
-                        : `${API_BASE_URL}${data.downloadUrl}`;
+                const downloadUrl = data.downloadUrl.startsWith("http")
+                    ? data.downloadUrl
+                    : `${API_BASE_URL}${data.downloadUrl}`;
 
-                const link =
-                    document.createElement("a");
+                const downloadResponse = await fetch(
+                    downloadUrl,
+                    {
+                        method: "GET",
+                        credentials: "include"
+                    }
+                );
 
-                link.href = downloadUrl;
+                if (!downloadResponse.ok) {
+                    const downloadError =
+                        await downloadResponse.text();
 
-                link.download =
-                    data.fileName ||
-                    "resized.pdf";
+                    throw new Error(
+                        downloadError ||
+                        "PDF was resized, but the download failed."
+                    );
+                }
+
+                const blob = await downloadResponse.blob();
+
+                const blobUrl = window.URL.createObjectURL(blob);
+
+                const link = document.createElement("a");
+
+                link.href = blobUrl;
+                link.download = data.fileName || "resized.pdf";
 
                 document.body.appendChild(link);
-
                 link.click();
-
                 document.body.removeChild(link);
+
+                window.URL.revokeObjectURL(blobUrl);
+            } else {
+                setMessage(
+                    data.message ||
+                    "PDF resized successfully. Download URL was not returned."
+                );
             }
 
         } catch (err) {
-            console.error(err);
+            console.error("PDF resize error:", err);
 
             setError(
-                err.message ||
-                "Something went wrong."
+                err.message || "Something went wrong."
             );
 
         } finally {
             setLoading(false);
         }
     };
-
 
     // ============================================================
     // GET PDF NAME
@@ -134,7 +175,6 @@ function PdfResize({ pdfList = [] }) {
         );
     };
 
-
     // ============================================================
     // GET PDF ID
     // ============================================================
@@ -150,7 +190,6 @@ function PdfResize({ pdfList = [] }) {
 
         return pdf.id;
     };
-
 
     // ============================================================
     // PAGE SIZE PREVIEW
@@ -197,9 +236,7 @@ function PdfResize({ pdfList = [] }) {
         };
     };
 
-    const preview =
-        getPreviewDimensions();
-
+    const preview = getPreviewDimensions();
 
     return (
         <div
@@ -243,7 +280,6 @@ function PdfResize({ pdfList = [] }) {
                     Change your PDF page size and orientation.
                 </p>
             </div>
-
 
             {/* ================================================= */}
             {/* SELECT PDF */}
@@ -293,10 +329,7 @@ function PdfResize({ pdfList = [] }) {
 
                     {pdfList.map((pdf, index) => (
                         <option
-                            key={
-                                getPdfId(pdf) ||
-                                index
-                            }
+                            key={getPdfId(pdf) || index}
                             value={getPdfId(pdf)}
                             style={{
                                 color: "#111827",
@@ -308,7 +341,6 @@ function PdfResize({ pdfList = [] }) {
                     ))}
                 </select>
             </div>
-
 
             {/* ================================================= */}
             {/* PAGE SIZE */}
@@ -344,27 +376,22 @@ function PdfResize({ pdfList = [] }) {
                         "LETTER",
                         "LEGAL"
                     ].map((size) => {
-
-                        const selected =
-                            pageSize === size;
+                        const selected = pageSize === size;
 
                         return (
                             <button
                                 key={size}
                                 type="button"
-                                onClick={() =>
-                                    setPageSize(size)
-                                }
+                                onClick={() => setPageSize(size)}
                                 style={{
                                     padding: "14px 10px",
                                     borderRadius: "8px",
                                     border: selected
                                         ? "2px solid #2563eb"
                                         : "1px solid #cbd5e1",
-                                    backgroundColor:
-                                        selected
-                                            ? "#eff6ff"
-                                            : "#ffffff",
+                                    backgroundColor: selected
+                                        ? "#eff6ff"
+                                        : "#ffffff",
                                     color: "#111827",
                                     cursor: "pointer",
                                     fontWeight: "600",
@@ -377,7 +404,6 @@ function PdfResize({ pdfList = [] }) {
                     })}
                 </div>
             </div>
-
 
             {/* ================================================= */}
             {/* ORIENTATION */}
@@ -401,12 +427,10 @@ function PdfResize({ pdfList = [] }) {
                 <div
                     style={{
                         display: "grid",
-                        gridTemplateColumns:
-                            "1fr 1fr",
+                        gridTemplateColumns: "1fr 1fr",
                         gap: "12px"
                     }}
                 >
-
                     <button
                         type="button"
                         onClick={() =>
@@ -432,7 +456,6 @@ function PdfResize({ pdfList = [] }) {
                         📄 Portrait
                     </button>
 
-
                     <button
                         type="button"
                         onClick={() =>
@@ -457,10 +480,8 @@ function PdfResize({ pdfList = [] }) {
                     >
                         🖼️ Landscape
                     </button>
-
                 </div>
             </div>
-
 
             {/* ================================================= */}
             {/* APPLY TO */}
@@ -484,17 +505,13 @@ function PdfResize({ pdfList = [] }) {
                 <div
                     style={{
                         display: "grid",
-                        gridTemplateColumns:
-                            "1fr 1fr",
+                        gridTemplateColumns: "1fr 1fr",
                         gap: "12px"
                     }}
                 >
-
                     <button
                         type="button"
-                        onClick={() =>
-                            setApplyTo("ALL")
-                        }
+                        onClick={() => setApplyTo("ALL")}
                         style={{
                             padding: "15px",
                             borderRadius: "8px",
@@ -515,12 +532,9 @@ function PdfResize({ pdfList = [] }) {
                         📑 All Pages
                     </button>
 
-
                     <button
                         type="button"
-                        onClick={() =>
-                            setApplyTo("CURRENT")
-                        }
+                        onClick={() => setApplyTo("CURRENT")}
                         style={{
                             padding: "15px",
                             borderRadius: "8px",
@@ -540,10 +554,8 @@ function PdfResize({ pdfList = [] }) {
                     >
                         📄 Current Page
                     </button>
-
                 </div>
             </div>
-
 
             {/* ================================================= */}
             {/* CURRENT PAGE NUMBER */}
@@ -569,11 +581,10 @@ function PdfResize({ pdfList = [] }) {
                     <input
                         type="number"
                         min="1"
+                        step="1"
                         value={pageNumber}
                         onChange={(e) =>
-                            setPageNumber(
-                                e.target.value
-                            )
+                            setPageNumber(e.target.value)
                         }
                         placeholder="Enter page number"
                         style={{
@@ -590,7 +601,6 @@ function PdfResize({ pdfList = [] }) {
                     />
                 </div>
             )}
-
 
             {/* ================================================= */}
             {/* OUTPUT FILE NAME */}
@@ -616,9 +626,7 @@ function PdfResize({ pdfList = [] }) {
                     type="text"
                     value={outputFileName}
                     onChange={(e) =>
-                        setOutputFileName(
-                            e.target.value
-                        )
+                        setOutputFileName(e.target.value)
                     }
                     placeholder="resized.pdf"
                     style={{
@@ -634,7 +642,6 @@ function PdfResize({ pdfList = [] }) {
                     }}
                 />
             </div>
-
 
             {/* ================================================= */}
             {/* PREVIEW */}
@@ -665,8 +672,7 @@ function PdfResize({ pdfList = [] }) {
                         style={{
                             width: `${preview.width}px`,
                             height: `${preview.height}px`,
-                            border:
-                                "2px solid #374151",
+                            border: "2px solid #374151",
                             borderRadius: "4px",
                             backgroundColor: "#ffffff",
                             display: "flex",
@@ -677,8 +683,7 @@ function PdfResize({ pdfList = [] }) {
                             fontWeight: "600",
                             boxShadow:
                                 "0 4px 15px rgba(0,0,0,0.12)",
-                            transition:
-                                "all 0.2s ease"
+                            transition: "all 0.2s ease"
                         }}
                     >
                         <div
@@ -707,7 +712,6 @@ function PdfResize({ pdfList = [] }) {
                 </div>
             </div>
 
-
             {/* ================================================= */}
             {/* ERROR */}
             {/* ================================================= */}
@@ -720,15 +724,13 @@ function PdfResize({ pdfList = [] }) {
                         borderRadius: "8px",
                         backgroundColor: "#fee2e2",
                         color: "#b91c1c",
-                        border:
-                            "1px solid #fecaca",
+                        border: "1px solid #fecaca",
                         fontWeight: "500"
                     }}
                 >
                     ❌ {error}
                 </div>
             )}
-
 
             {/* ================================================= */}
             {/* SUCCESS */}
@@ -742,15 +744,13 @@ function PdfResize({ pdfList = [] }) {
                         borderRadius: "8px",
                         backgroundColor: "#dcfce7",
                         color: "#166534",
-                        border:
-                            "1px solid #bbf7d0",
+                        border: "1px solid #bbf7d0",
                         fontWeight: "500"
                     }}
                 >
                     ✅ {message}
                 </div>
             )}
-
 
             {/* ================================================= */}
             {/* RESIZE BUTTON */}
@@ -765,10 +765,9 @@ function PdfResize({ pdfList = [] }) {
                     padding: "16px",
                     border: "none",
                     borderRadius: "8px",
-                    backgroundColor:
-                        loading
-                            ? "#9ca3af"
-                            : "#2563eb",
+                    backgroundColor: loading
+                        ? "#9ca3af"
+                        : "#2563eb",
                     color: "#ffffff",
                     fontSize: "17px",
                     fontWeight: "700",
