@@ -1142,32 +1142,41 @@ public ResponseEntity<?> downloadImages(
         }
     }
 }
-    @PostMapping("/images-to-pdf")
-    public ResponseEntity<?> imagesToPdf(
-            @RequestParam("images") MultipartFile[] images,
-            @RequestParam("outputFileName") String outputFileName) {
+@PostMapping("/images-to-pdf")
+public ResponseEntity<?> imagesToPdf(
+        @RequestParam("images") MultipartFile[] images,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
+    try {
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE);
 
-            String result = imageToPdfService.convertImagesToPdf(
-                    images,
-                    outputFileName
-            );
-
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error converting images to PDF: "
-                                    + e.getMessage()
-                    );
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "message", "Guest identity is missing."));
         }
+
+        String result = imageToPdfService.convertImagesToPdf(
+                images,
+                guestId,
+                outputFileName);
+
+        return ResponseEntity.ok(Map.of(
+                "message", "Images converted to PDF successfully.",
+                "fileName", result));
+
+    } catch (Exception e) {
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(Map.of(
+                "message", "Error converting images to PDF: "
+                        + (e.getMessage() != null
+                        ? e.getMessage() : "Unknown error")));
     }
+}
+
     @PostMapping("/permissions/{id}")
     public ResponseEntity<?> protectWithPermissions(
             @PathVariable("id") Long id,
