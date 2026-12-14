@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -11,155 +12,205 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class PdfPageNumberService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
-    private final Path uploadDir = Paths.get("uploads");
+    public PdfPageNumberService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
+
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     public String addPageNumbers(
             Long id,
+            String guestId,
             int startingPageNumber,
             String outputFileName) throws IOException {
 
-        // 1. Find PDF in database
-        PdfFile pdfFile = pdfRepository.findById(id)
-                .orElseThrow(() ->
-                        new IOException(
-                                "PDF not found with ID: " + id
-                        )
-                );
-
-        // 2. Get original PDF path
-        Path inputPath =
-                Paths.get(pdfFile.getFilePath());
-
-        // 3. Check source PDF exists
-        if (!Files.exists(inputPath)) {
-            throw new IOException(
-                    "Source PDF file not found: "
-                            + inputPath
-            );
+        if (id == null) {
+            throw new IOException("PDF ID is required.");
         }
 
-        // 4. Validate starting page number
+        if (guestId == null || guestId.isBlank()) {
+            throw new IOException("Guest session not found.");
+        }
+
         if (startingPageNumber < 1) {
             throw new IOException(
-                    "Starting page number must be at least 1"
+                    "Starting page number must be at least 1."
             );
         }
 
-        // 5. Create uploads folder
-        if (!Files.exists(uploadDir)) {
-            Files.createDirectories(uploadDir);
+        if (outputFileName == null || outputFileName.isBlank()) {
+            throw new IOException("Output file name cannot be empty.");
         }
 
-        // 6. Create output path
-        Path outputPath =
-                uploadDir.resolve(outputFileName);
+        // Find PDF belonging to this guest
+        PdfFile originalPdf = pdfRepository
+                .findByIdAndGuestId(id, guestId)
+                .orElseThrow(() ->
+                        new IOException("PDF not found or access denied.")
+                );
 
-        // 7. Load PDF
-        try (PDDocument document =
-                     Loader.loadPDF(
-                             inputPath.toFile()
-                     )) {
+        // Prepare safe output filename
+        String safeFileName = outputFileName.trim()
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
 
-            int pageNumber =
-                    startingPageNumber;
+        if (!safeFileName.toLowerCase().endsWith(".pdf")) {
+            safeFileName += ".pdf";
+        }
 
-            // 8. Loop through every page
-            for (PDPage page :
-                    document.getPages()) {
+        String baseName = safeFileName.substring(
+                0, safeFileName.length() - 4
+        );
 
-                PDRectangle pageSize =
-                        page.getMediaBox();
+        String uniqueFileName =
+                baseName + "-" + UUID.randomUUID() + ".pdf";
 
-                float pageWidth =
-                        pageSize.getWidth();
+        Path inputPath = null;
+        Path outputPath = null;
 
-                // 9. Create content stream
-                try (PDPageContentStream contentStream =
-                             new PDPageContentStream(
-                                     document,
-                                     page,
-                                     PDPageContentStream.AppendMode.APPEND,
-                                     true,
-                                     true
-                             )) {
+        String objectKey =
+                "numbered-pdfs/" +
+                UUID.randomUUID() + "/" +
+                uniqueFileName;
 
-                    // 10. Set font
-                    contentStream.setFont(
-                            new PDType1Font(
-                                    Standard14Fonts.FontName.HELVETICA
-                            ),
-                            12
-                    );
+        boolean uploaded = false;
 
-                    // 11. Set text colour
-                    contentStream.setNonStrokingColor(
-                            0,
-                            0,
-                            0
-                    );
+        try {
 
-                    // 12. Page number text
-                    String text =
-                            String.valueOf(
-                                    pageNumber
-                            );
+            // Download original PDF from Backblaze B2
+            inputPath = storageService.downloadFile(
+                    originalPdf.getFilePath()
+            );
 
-                    // 13. Calculate text position
-                    float textWidth =
-                            new PDType1Font(
-                                    Standard14Fonts.FontName.HELVETICA
-                            ).getStringWidth(text)
-                                    / 1000 * 12;
-
-                    float x =
-                            (pageWidth -
-                                    textWidth) / 2;
-
-                    float y =
-                            20;
-
-                    // 14. Write page number
-                    contentStream.beginText();
-
-                    contentStream.newLineAtOffset(
-                            x,
-                            y
-                    );
-
-                    contentStream.showText(
-                            text
-                    );
-
-                    contentStream.endText();
-                }
-
-                // 15. Move to next page number
-                pageNumber++;
+            if (inputPath == null || !Files.exists(inputPath)) {
+                throw new IOException(
+                        "Unable to download original PDF from storage."
+                );
             }
 
-            // 16. Save numbered PDF
-            document.save(
-                    outputPath.toFile()
+            // Create temporary output PDF
+            outputPath = Files.createTempFile(
+                    "numbered-pdf-", ".pdf"
             );
-        }
 
-        // 17. Return output path
-        return outputPath
-                .toAbsolutePath()
-                .toString();
+            try (PDDocument document =
+                         Loader.loadPDF(inputPath.toFile())) {
+
+                int pageNumber = startingPageNumber;
+
+                PDType1Font font = new PDType1Font(
+                        Standard14Fonts.FontName.HELVETICA
+                );
+
+                for (PDPage page : document.getPages()) {
+
+                    PDRectangle pageSize = page.getMediaBox();
+
+                    float pageWidth = pageSize.getWidth();
+
+                    String text = String.valueOf(pageNumber);
+
+                    float textWidth =
+                            font.getStringWidth(text) / 1000 * 12;
+
+                    float x = (pageWidth - textWidth) / 2;
+                    float y = 20;
+
+                    try (PDPageContentStream contentStream =
+                                 new PDPageContentStream(
+                                         document,
+                                         page,
+                                         PDPageContentStream.AppendMode.APPEND,
+                                         true,
+                                         true
+                                 )) {
+
+                        contentStream.setFont(font, 12);
+                        contentStream.setNonStrokingColor(0, 0, 0);
+
+                        contentStream.beginText();
+                        contentStream.newLineAtOffset(x, y);
+                        contentStream.showText(text);
+                        contentStream.endText();
+                    }
+
+                    pageNumber++;
+                }
+
+                document.save(outputPath.toFile());
+            }
+
+            if (!Files.exists(outputPath) || Files.size(outputPath) == 0) {
+                throw new IOException(
+                        "Numbered PDF was not created."
+                );
+            }
+
+            // Upload numbered PDF to B2
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
+
+            // Save new PDF record
+            PdfFile numberedPdf = new PdfFile();
+
+            numberedPdf.setFileName(uniqueFileName);
+            numberedPdf.setFilePath(objectKey);
+            numberedPdf.setFileSize(Files.size(outputPath));
+            numberedPdf.setGuestId(guestId);
+
+            pdfRepository.save(numberedPdf);
+
+            return uniqueFileName;
+
+        } catch (Exception e) {
+
+            // Delete uploaded object if database save fails
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
+
+            throw new IOException(
+                    "Error adding page numbers: " + e.getMessage(), e
+            );
+
+        } finally {
+
+            // Clean temporary files
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (IOException ignored) {
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                }
+            }
+        }
     }
 }
