@@ -1,4 +1,4 @@
-```jsx
+
 import { useState } from "react";
 
 // ============================================================
@@ -10,9 +10,11 @@ const API_BASE_URL = (
     "https://smart-pdf-editor-backend.onrender.com"
 ).replace(/\/+$/, "");
 
-function Permissions({ pdfList, onPermissionSuccess }) {
+
+function Permissions({ pdfList = [], onPermissionSuccess }) {
 
     const [selectedPdf, setSelectedPdf] = useState("");
+
     const [ownerPassword, setOwnerPassword] = useState("");
     const [userPassword, setUserPassword] = useState("");
 
@@ -20,16 +22,20 @@ function Permissions({ pdfList, onPermissionSuccess }) {
     const [allowCopying, setAllowCopying] = useState(true);
     const [allowModification, setAllowModification] = useState(false);
 
-    const [outputFileName, setOutputFileName] =
-        useState("protected_permissions.pdf");
+    const [outputFileName, setOutputFileName] = useState(
+        "protected_permissions.pdf"
+    );
 
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
+
     const [loading, setLoading] = useState(false);
+    const [downloading, setDownloading] = useState(false);
+
     const [downloadReady, setDownloadReady] = useState(false);
 
-    const [downloadUrl, setDownloadUrl] = useState("");
     const [protectedFileName, setProtectedFileName] = useState("");
+    const [downloadUrl, setDownloadUrl] = useState("");
 
 
     // ========================================================
@@ -41,8 +47,9 @@ function Permissions({ pdfList, onPermissionSuccess }) {
         setMessage("");
         setError("");
         setDownloadReady(false);
-        setDownloadUrl("");
+
         setProtectedFileName("");
+        setDownloadUrl("");
 
         if (!selectedPdf) {
             setError("Please select a PDF.");
@@ -68,46 +75,47 @@ function Permissions({ pdfList, onPermissionSuccess }) {
             params.append("ownerPassword", ownerPassword);
             params.append("userPassword", userPassword);
 
-            params.append(
-                "allowPrinting",
-                String(allowPrinting)
-            );
+            params.append("allowPrinting", String(allowPrinting));
+            params.append("allowCopying", String(allowCopying));
+            params.append("allowModification", String(allowModification));
 
-            params.append(
-                "allowCopying",
-                String(allowCopying)
-            );
-
-            params.append(
-                "allowModification",
-                String(allowModification)
-            );
-
-            params.append(
-                "outputFileName",
-                outputFileName
-            );
+            params.append("outputFileName", outputFileName);
 
             const response = await fetch(
-                `${API_BASE_URL}/api/pdfs/permissions/${selectedPdf}`,
+                API_BASE_URL + "/api/pdfs/permissions/" + selectedPdf,
                 {
                     method: "POST",
                     credentials: "include",
                     headers: {
-                        "Content-Type":
-                            "application/x-www-form-urlencoded"
+                        "Content-Type": "application/x-www-form-urlencoded"
                     },
                     body: params
                 }
             );
 
-            const result = await response.json();
+            const responseText = await response.text();
+
+            let result;
+
+            try {
+                result = JSON.parse(responseText);
+            } catch {
+                result = {
+                    message: responseText
+                };
+            }
 
             if (!response.ok) {
                 throw new Error(
                     result.error ||
                     result.message ||
                     "Failed to protect PDF."
+                );
+            }
+
+            if (!result.fileName) {
+                throw new Error(
+                    "The backend did not return the protected PDF filename."
                 );
             }
 
@@ -120,7 +128,10 @@ function Permissions({ pdfList, onPermissionSuccess }) {
 
             setDownloadUrl(
                 result.downloadUrl ||
-                `/api/pdfs/download-file/${encodeURIComponent(result.fileName)}`
+                (
+                    "/api/pdfs/download-file/" +
+                    encodeURIComponent(result.fileName)
+                )
             );
 
             setDownloadReady(true);
@@ -157,12 +168,26 @@ function Permissions({ pdfList, onPermissionSuccess }) {
 
     const handleDownload = async () => {
 
+        if (!downloadUrl) {
+            setError("Download URL is unavailable.");
+            return;
+        }
+
         setError("");
+        setDownloading(true);
 
         try {
 
+            const normalizedDownloadUrl = downloadUrl.startsWith("http")
+                ? downloadUrl
+                : API_BASE_URL + (
+                    downloadUrl.startsWith("/")
+                        ? downloadUrl
+                        : "/" + downloadUrl
+                );
+
             const response = await fetch(
-                `${API_BASE_URL}${downloadUrl.startsWith("/") ? "" : "/"}${downloadUrl}`,
+                normalizedDownloadUrl,
                 {
                     method: "GET",
                     credentials: "include"
@@ -170,10 +195,14 @@ function Permissions({ pdfList, onPermissionSuccess }) {
             );
 
             if (!response.ok) {
+
                 const errorText = await response.text();
+
                 throw new Error(
-                    errorText || "Failed to download protected PDF."
+                    errorText ||
+                    "Failed to download protected PDF."
                 );
+
             }
 
             const blob = await response.blob();
@@ -186,7 +215,9 @@ function Permissions({ pdfList, onPermissionSuccess }) {
             link.download = protectedFileName || "protected_permissions.pdf";
 
             document.body.appendChild(link);
+
             link.click();
+
             document.body.removeChild(link);
 
             window.URL.revokeObjectURL(fileUrl);
@@ -199,6 +230,10 @@ function Permissions({ pdfList, onPermissionSuccess }) {
                 err.message ||
                 "Unable to download protected PDF."
             );
+
+        } finally {
+
+            setDownloading(false);
 
         }
 
@@ -236,9 +271,7 @@ function Permissions({ pdfList, onPermissionSuccess }) {
 
                 <select
                     value={selectedPdf}
-                    onChange={(e) =>
-                        setSelectedPdf(e.target.value)
-                    }
+                    onChange={(e) => setSelectedPdf(e.target.value)}
                 >
 
                     <option value="">
@@ -272,9 +305,7 @@ function Permissions({ pdfList, onPermissionSuccess }) {
                 <input
                     type="password"
                     value={ownerPassword}
-                    onChange={(e) =>
-                        setOwnerPassword(e.target.value)
-                    }
+                    onChange={(e) => setOwnerPassword(e.target.value)}
                     placeholder="Enter owner password"
                 />
 
@@ -292,9 +323,7 @@ function Permissions({ pdfList, onPermissionSuccess }) {
                 <input
                     type="password"
                     value={userPassword}
-                    onChange={(e) =>
-                        setUserPassword(e.target.value)
-                    }
+                    onChange={(e) => setUserPassword(e.target.value)}
                     placeholder="Optional user password"
                 />
 
@@ -380,9 +409,7 @@ function Permissions({ pdfList, onPermissionSuccess }) {
                 <input
                     type="text"
                     value={outputFileName}
-                    onChange={(e) =>
-                        setOutputFileName(e.target.value)
-                    }
+                    onChange={(e) => setOutputFileName(e.target.value)}
                     placeholder="protected_permissions.pdf"
                 />
 
@@ -392,9 +419,10 @@ function Permissions({ pdfList, onPermissionSuccess }) {
             {/* Protect Button */}
 
             <button
+                type="button"
                 className="primaryButton"
                 onClick={handleProtect}
-                disabled={loading}
+                disabled={loading || downloading}
             >
 
                 {loading
@@ -421,8 +449,14 @@ function Permissions({ pdfList, onPermissionSuccess }) {
                                 type="button"
                                 className="downloadButton"
                                 onClick={handleDownload}
+                                disabled={downloading}
                             >
-                                ⬇️ Download Protected PDF
+
+                                {downloading
+                                    ? "⬇️ Downloading..."
+                                    : "⬇️ Download Protected PDF"
+                                }
+
                             </button>
 
                         </div>
@@ -453,4 +487,3 @@ function Permissions({ pdfList, onPermissionSuccess }) {
 }
 
 export default Permissions;
-```
