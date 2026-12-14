@@ -918,34 +918,50 @@ public ResponseEntity<?> reorderPages(
     }
 }
 
-    @PostMapping("/add-page-numbers/{id}")
-    public ResponseEntity<?> addPageNumbers(
-            @PathVariable("id") Long id,
-            @RequestParam("startingPageNumber") int startingPageNumber,
-            @RequestParam("outputFileName") String outputFileName) {
+@PostMapping("/add-page-numbers/{id}")
+public ResponseEntity<?> addPageNumbers(
+        @PathVariable("id") Long id,
+        @RequestParam("startingPageNumber") int startingPageNumber,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
+    try {
 
-            String result = pdfPageNumberService.addPageNumbers(
-                    id,
-                    startingPageNumber,
-                    outputFileName
-            );
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error adding page numbers: "
-                                    + e.getMessage()
-                    );
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "error",
+                            "Guest session not found. Please refresh and try again."
+                    ));
         }
+
+        String fileName = pdfPageNumberService.addPageNumbers(
+                id,
+                guestId,
+                startingPageNumber,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(Map.of(
+                "message", "Page numbers added successfully!",
+                "fileName", fileName,
+                "downloadUrl", "/api/pdfs/download-file/" + fileName
+        ));
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(Map.of(
+                "error", "Error adding page numbers: " + e.getMessage()
+        ));
     }
+}
+
     @PostMapping("/watermark/{id}")
 public ResponseEntity<?> addWatermark(
         @PathVariable Long id,
