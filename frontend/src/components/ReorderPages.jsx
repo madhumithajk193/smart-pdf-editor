@@ -1,4 +1,10 @@
+
 import { useState } from "react";
+
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function ReorderPages({ pdfList, onReorderSuccess }) {
 
@@ -11,13 +17,14 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const [downloadReady, setDownloadReady] = useState(false);
-
+    const [downloadUrl, setDownloadUrl] = useState("");
 
     const handleReorder = async () => {
 
         setMessage("");
         setError("");
         setDownloadReady(false);
+        setDownloadUrl("");
 
         if (!selectedPdf) {
             setError("Please select a PDF.");
@@ -44,24 +51,56 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
             params.append("outputFileName", outputFileName);
 
             const response = await fetch(
-                `http://localhost:8080/api/pdfs/reorder/${selectedPdf}`,
+                `${API_BASE_URL}/api/pdfs/reorder/${selectedPdf}`,
                 {
                     method: "POST",
                     headers: {
                         "Content-Type":
                             "application/x-www-form-urlencoded"
                     },
+                    credentials: "include",
                     body: params
                 }
             );
 
-            const result = await response.text();
+            const responseText = await response.text();
 
-            if (!response.ok) {
-                throw new Error(result);
+            let result;
+
+            try {
+                result = JSON.parse(responseText);
+            } catch {
+                result = { error: responseText };
             }
 
-            setMessage(result);
+            if (!response.ok) {
+                throw new Error(
+                    result.error ||
+                    result.message ||
+                    "Failed to reorder PDF pages."
+                );
+            }
+
+            if (!result.fileName) {
+                throw new Error(
+                    "Reorder completed, but the server did not return a filename."
+                );
+            }
+
+            setMessage(
+                result.message || "PDF pages reordered successfully!"
+            );
+
+            const finalDownloadUrl =
+                result.downloadUrl ||
+                `/api/pdfs/download-file/${encodeURIComponent(result.fileName)}`;
+
+            setDownloadUrl(
+                finalDownloadUrl.startsWith("http")
+                    ? finalDownloadUrl
+                    : `${API_BASE_URL}${finalDownloadUrl}`
+            );
+
             setDownloadReady(true);
 
             if (onReorderSuccess) {
@@ -70,23 +109,66 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
         } catch (err) {
 
-            console.error(
-                "Reorder PDF error:",
-                err
-            );
+            console.error("Reorder PDF error:", err);
 
             setError(
-                err.message ||
-                "Error reordering PDF pages."
+                err.message || "Error reordering PDF pages."
             );
 
         } finally {
 
             setLoading(false);
-
         }
     };
 
+    const handleDownload = async () => {
+
+        if (!downloadUrl) {
+            setError("Download URL is unavailable.");
+            return;
+        }
+
+        try {
+
+            setError("");
+
+            const response = await fetch(downloadUrl, {
+                method: "GET",
+                credentials: "include"
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+
+                throw new Error(
+                    errorText || "Unable to download reordered PDF."
+                );
+            }
+
+            const blob = await response.blob();
+
+            const blobUrl = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = blobUrl;
+            link.download = "reordered.pdf";
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(blobUrl);
+
+        } catch (err) {
+
+            console.error("Download error:", err);
+
+            setError(
+                err.message || "Unable to download reordered PDF."
+            );
+        }
+    };
 
     return (
 
@@ -94,9 +176,7 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
             <div className="featureHeader">
 
-                <h1>
-                    🔢 Reorder PDF Pages
-                </h1>
+                <h1>🔢 Reorder PDF Pages</h1>
 
                 <p>
                     Change the order of pages in your PDF.
@@ -104,20 +184,13 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
             </div>
 
-
-            {/* Select PDF */}
-
             <div className="formGroup">
 
-                <label>
-                    📄 Select PDF
-                </label>
+                <label>📄 Select PDF</label>
 
                 <select
                     value={selectedPdf}
-                    onChange={(e) =>
-                        setSelectedPdf(e.target.value)
-                    }
+                    onChange={(e) => setSelectedPdf(e.target.value)}
                 >
 
                     <option value="">
@@ -139,21 +212,14 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
             </div>
 
-
-            {/* Page Order */}
-
             <div className="formGroup">
 
-                <label>
-                    🔢 Page Order
-                </label>
+                <label>🔢 Page Order</label>
 
                 <input
                     type="text"
                     value={pageOrder}
-                    onChange={(e) =>
-                        setPageOrder(e.target.value)
-                    }
+                    onChange={(e) => setPageOrder(e.target.value)}
                     placeholder="Example: 3,1,2,5,4"
                 />
 
@@ -164,28 +230,18 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
             </div>
 
-
-            {/* Output filename */}
-
             <div className="formGroup">
 
-                <label>
-                    💾 Output File Name
-                </label>
+                <label>💾 Output File Name</label>
 
                 <input
                     type="text"
                     value={outputFileName}
-                    onChange={(e) =>
-                        setOutputFileName(e.target.value)
-                    }
+                    onChange={(e) => setOutputFileName(e.target.value)}
                     placeholder="reordered.pdf"
                 />
 
             </div>
-
-
-            {/* Reorder button */}
 
             <button
                 className="primaryButton"
@@ -200,9 +256,6 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
             </button>
 
-
-            {/* Success */}
-
             {message && (
 
                 <div className="successMessage">
@@ -211,19 +264,15 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
                     {downloadReady && (
 
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
+                        <div style={{ marginTop: "15px" }}>
 
-                            <a
-                                href={`http://localhost:8080/api/pdfs/download-file/${outputFileName}`}
-                                download
+                            <button
+                                type="button"
                                 className="downloadButton"
+                                onClick={handleDownload}
                             >
                                 ⬇️ Download Reordered PDF
-                            </a>
+                            </button>
 
                         </div>
 
@@ -233,21 +282,15 @@ function ReorderPages({ pdfList, onReorderSuccess }) {
 
             )}
 
-
-            {/* Error */}
-
             {error && (
 
                 <div className="errorMessage">
-
                     ❌ {error}
-
                 </div>
 
             )}
 
         </div>
-
     );
 }
 
