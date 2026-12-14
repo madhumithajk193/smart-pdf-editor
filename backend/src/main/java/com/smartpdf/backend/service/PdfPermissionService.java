@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -8,24 +9,30 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class PdfPermissionService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
-    private final Path uploadDir = Paths.get("uploads");
+    public PdfPermissionService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
+
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     public String protectWithPermissions(
             Long id,
+            String guestId,
             String ownerPassword,
             String userPassword,
             boolean allowPrinting,
@@ -33,105 +40,168 @@ public class PdfPermissionService {
             boolean allowModification,
             String outputFileName) throws IOException {
 
-        // 1. Find PDF
-        PdfFile pdfFile = pdfRepository.findById(id)
+        if (guestId == null || guestId.isBlank()) {
+            throw new IOException("Guest session not found.");
+        }
+
+        if (ownerPassword == null || ownerPassword.isBlank()) {
+            throw new IOException("Owner password cannot be empty.");
+        }
+
+        if (userPassword == null) {
+            userPassword = "";
+        }
+
+        if (outputFileName == null || outputFileName.isBlank()) {
+            throw new IOException("Output file name cannot be empty.");
+        }
+
+        // 1. Find the original PDF belonging to this guest.
+        PdfFile originalPdf = pdfRepository
+                .findByIdAndGuestId(id, guestId)
                 .orElseThrow(() ->
-                        new IOException(
-                                "PDF not found with ID: " + id
-                        )
+                        new IOException("PDF not found or access denied.")
                 );
 
-        // 2. Get original PDF
-        Path inputPath =
-                Paths.get(pdfFile.getFilePath());
+        // 2. Prepare a safe, unique output filename.
+        String safeFileName = outputFileName.trim()
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
 
-        // 3. Check PDF exists
-        if (!Files.exists(inputPath)) {
-            throw new IOException(
-                    "Source PDF file not found: "
-                            + inputPath
+        if (!safeFileName.toLowerCase().endsWith(".pdf")) {
+            safeFileName += ".pdf";
+        }
+
+        String baseName = safeFileName.substring(
+                0,
+                safeFileName.length() - 4
+        );
+
+        String uniqueFileName =
+                baseName + "-" + UUID.randomUUID() + ".pdf";
+
+        // 3. Temporary files for processing.
+        Path inputPath = null;
+        Path outputPath = null;
+
+        String objectKey =
+                "permissions-protected/" +
+                UUID.randomUUID() + "/" +
+                uniqueFileName;
+
+        boolean uploaded = false;
+
+        try {
+
+            // 4. Download the original PDF from Backblaze B2.
+            inputPath = storageService.downloadFile(
+                    originalPdf.getFilePath()
             );
-        }
 
-        // 4. Validate passwords
-        if (ownerPassword == null ||
-                ownerPassword.isBlank()) {
-
-            throw new IOException(
-                    "Owner password cannot be empty"
-            );
-        }
-
-        if (userPassword == null ||
-                userPassword.isBlank()) {
-
-            throw new IOException(
-                    "User password cannot be empty"
-            );
-        }
-
-        // 5. Create uploads folder
-        if (!Files.exists(uploadDir)) {
-            Files.createDirectories(uploadDir);
-        }
-
-        Path outputPath =
-                uploadDir.resolve(outputFileName);
-
-        // 6. Load PDF
-        try (PDDocument document =
-                     Loader.loadPDF(
-                             inputPath.toFile()
-                     )) {
-
-            // 7. Create permissions
-            AccessPermission permission =
-                    new AccessPermission();
-
-            // 8. Printing permission
-            if (allowPrinting) {
-                permission.setCanPrint(true);
-            } else {
-                permission.setCanPrint(false);
+            if (inputPath == null || !Files.exists(inputPath)) {
+                throw new IOException(
+                        "Unable to download the original PDF."
+                );
             }
 
-            // 9. Copying permission
-            if (allowCopying) {
-                permission.setCanExtractContent(true);
-            } else {
-                permission.setCanExtractContent(false);
-            }
-
-            // 10. Modification permission
-            if (allowModification) {
-                permission.setCanModify(true);
-            } else {
-                permission.setCanModify(false);
-            }
-
-            // 11. Create protection policy
-            StandardProtectionPolicy policy =
-                    new StandardProtectionPolicy(
-                            ownerPassword,
-                            userPassword,
-                            permission
-                    );
-
-            // 12. Use 256-bit encryption
-            policy.setEncryptionKeyLength(256);
-
-            // 13. Protect PDF
-            document.protect(policy);
-
-            // 14. Save protected PDF
-            document.save(
-                    outputPath.toFile()
+            // 5. Create a temporary output PDF.
+            outputPath = Files.createTempFile(
+                    "protected-permissions-",
+                    ".pdf"
             );
-        }
 
-        // 15. Return output path
-        return outputPath
-                .toAbsolutePath()
-                .toString();
+            // 6. Load and protect the PDF.
+            try (PDDocument document =
+                         Loader.loadPDF(inputPath.toFile())) {
+
+                AccessPermission permission =
+                        new AccessPermission();
+
+                permission.setCanPrint(allowPrinting);
+                permission.setCanExtractContent(allowCopying);
+                permission.setCanModify(allowModification);
+
+                StandardProtectionPolicy policy =
+                        new StandardProtectionPolicy(
+                                ownerPassword,
+                                userPassword,
+                                permission
+                        );
+
+                // Use 256-bit AES encryption.
+                policy.setEncryptionKeyLength(256);
+                policy.setPreferAES(true);
+
+                document.protect(policy);
+
+                document.save(outputPath.toFile());
+            }
+
+            // 7. Check the generated PDF.
+            if (!Files.exists(outputPath) ||
+                    Files.size(outputPath) == 0) {
+
+                throw new IOException(
+                        "Failed to generate the protected PDF."
+                );
+            }
+
+            // 8. Upload the protected PDF to Backblaze B2.
+            storageService.uploadPath(
+                    outputPath,
+                    objectKey
+            );
+
+            uploaded = true;
+
+            // 9. Save the new PDF record for this guest.
+            PdfFile protectedPdf = new PdfFile();
+
+            protectedPdf.setFileName(uniqueFileName);
+            protectedPdf.setFilePath(objectKey);
+            protectedPdf.setFileSize(Files.size(outputPath));
+            protectedPdf.setGuestId(guestId);
+
+            pdfRepository.save(protectedPdf);
+
+            // 10. Return the generated filename.
+            return uniqueFileName;
+
+        } catch (Exception e) {
+
+            // Remove the uploaded B2 object if saving the DB record fails.
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
+
+            throw new IOException(
+                    "Error protecting PDF: " + e.getMessage(),
+                    e
+            );
+
+        } finally {
+
+            // 11. Clean up temporary files.
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (IOException ignored) {
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                }
+            }
+        }
     }
 }
