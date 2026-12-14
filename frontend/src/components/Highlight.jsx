@@ -1,37 +1,42 @@
+
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:8080";
+// ============================================================
+// API CONFIGURATION
+// ============================================================
+
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
+
 
 function Highlight({
-                       pdfList = [],
-                       onSuccess,
-                       onBackHome
-                   }) {
+    pdfList = [],
+    onSuccess,
+    onBackHome
+}) {
 
     // ============================================================
     // STATE
     // ============================================================
 
-    const [selectedPdf, setSelectedPdf] =
-        useState("");
+    const [selectedPdf, setSelectedPdf] = useState("");
 
-    const [word, setWord] =
-        useState("");
+    const [word, setWord] = useState("");
 
     const [outputFileName, setOutputFileName] =
         useState("highlighted.pdf");
 
-    const [loading, setLoading] =
-        useState(false);
+    const [loading, setLoading] = useState(false);
 
-    const [message, setMessage] =
-        useState("");
+    const [downloading, setDownloading] = useState(false);
 
-    const [error, setError] =
-        useState("");
+    const [message, setMessage] = useState("");
 
-    const [resultFileName, setResultFileName] =
-        useState("");
+    const [error, setError] = useState("");
+
+    const [resultFileName, setResultFileName] = useState("");
 
 
     // ============================================================
@@ -44,61 +49,36 @@ function Highlight({
         setError("");
         setResultFileName("");
 
-
         // --------------------------------------------------------
         // VALIDATION
         // --------------------------------------------------------
 
         if (!selectedPdf) {
-
-            setError(
-                "Please select a PDF."
-            );
-
+            setError("Please select a PDF.");
             return;
         }
-
 
         if (!word.trim()) {
-
-            setError(
-                "Please enter a word to highlight."
-            );
-
+            setError("Please enter a word to highlight.");
             return;
         }
-
 
         if (!outputFileName.trim()) {
-
-            setError(
-                "Please enter an output file name."
-            );
-
+            setError("Please enter an output file name.");
             return;
         }
-
 
         // --------------------------------------------------------
         // OUTPUT FILE NAME
         // --------------------------------------------------------
 
-        let finalOutputFileName =
-            outputFileName.trim();
+        let finalOutputFileName = outputFileName.trim();
 
-
-        if (
-            !finalOutputFileName
-                .toLowerCase()
-                .endsWith(".pdf")
-        ) {
-
+        if (!finalOutputFileName.toLowerCase().endsWith(".pdf")) {
             finalOutputFileName += ".pdf";
         }
 
-
         setLoading(true);
-
 
         try {
 
@@ -106,103 +86,91 @@ function Highlight({
             // PARAMETERS
             // ----------------------------------------------------
 
-            const params =
-                new URLSearchParams();
+            const params = new URLSearchParams();
 
-            params.append(
-                "word",
-                word.trim()
-            );
+            params.append("word", word.trim());
 
             params.append(
                 "outputFileName",
                 finalOutputFileName
             );
 
-
             // ----------------------------------------------------
-            // API URL
+            // API REQUEST
             // ----------------------------------------------------
 
-            const url =
-                `${API_BASE_URL}/api/pdfs/highlight-word/${selectedPdf}?${params.toString()}`;
-
-
-            console.log(
-                "Highlight PDF URL:",
-                url
+            const response = await fetch(
+                API_BASE_URL +
+                "/api/pdfs/highlight-word/" +
+                selectedPdf,
+                {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                        "Content-Type":
+                            "application/x-www-form-urlencoded"
+                    },
+                    body: params
+                }
             );
 
+            // ----------------------------------------------------
+            // RESPONSE
+            // ----------------------------------------------------
+
+            const responseText = await response.text();
+
+            let result;
+
+            try {
+                result = JSON.parse(responseText);
+            } catch {
+                result = {
+                    message: responseText
+                };
+            }
 
             // ----------------------------------------------------
-            // REQUEST
-            // ----------------------------------------------------
-
-            const response =
-                await fetch(
-                    url,
-                    {
-                        method: "POST"
-                    }
-                );
-
-
-            const text =
-                await response.text();
-
-
-            console.log(
-                "Highlight PDF response:",
-                text
-            );
-
-
-            // ----------------------------------------------------
-            // ERROR
+            // ERROR HANDLING
             // ----------------------------------------------------
 
             if (!response.ok) {
-
                 throw new Error(
-                    text ||
+                    result.error ||
+                    result.message ||
                     "PDF highlighting failed."
                 );
             }
 
+            if (!result.fileName) {
+                throw new Error(
+                    "The backend did not return the generated PDF filename."
+                );
+            }
 
             // ----------------------------------------------------
             // SUCCESS
             // ----------------------------------------------------
 
-            setResultFileName(
-                finalOutputFileName
-            );
-
+            setResultFileName(result.fileName);
 
             setMessage(
-                text ||
+                result.message ||
                 "Word highlighted PDF created successfully."
             );
-
 
             if (onSuccess) {
                 onSuccess();
             }
 
-
         } catch (err) {
 
-            console.error(
-                "Highlight PDF error:",
-                err
-            );
-
+            console.error("Highlight PDF error:", err);
 
             setError(
                 err.message ||
                 "Unable to highlight the PDF."
             );
-
 
         } finally {
 
@@ -213,51 +181,75 @@ function Highlight({
 
 
     // ============================================================
-    // DOWNLOAD
+    // DOWNLOAD HIGHLIGHTED PDF
     // ============================================================
 
-    const handleDownload = () => {
+    const handleDownload = async () => {
 
         if (!resultFileName) {
             return;
         }
 
+        setError("");
+        setDownloading(true);
 
-        const downloadUrl =
-            `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(
-                resultFileName
-            )}`;
+        try {
 
+            const downloadUrl =
+                API_BASE_URL +
+                "/api/pdfs/download-file/" +
+                encodeURIComponent(resultFileName);
 
-        console.log(
-            "Download URL:",
-            downloadUrl
-        );
+            const response = await fetch(
+                downloadUrl,
+                {
+                    method: "GET",
+                    credentials: "include"
+                }
+            );
 
+            if (!response.ok) {
 
-        const link =
-            document.createElement("a");
+                const errorText = await response.text();
 
+                throw new Error(
+                    errorText ||
+                    "Failed to download highlighted PDF."
+                );
+            }
 
-        link.href =
-            downloadUrl;
+            const blob = await response.blob();
 
+            const fileUrl = window.URL.createObjectURL(blob);
 
-        link.download =
-            resultFileName;
+            const link = document.createElement("a");
 
+            link.href = fileUrl;
 
-        document.body.appendChild(
-            link
-        );
+            link.download = resultFileName;
 
+            document.body.appendChild(link);
 
-        link.click();
+            link.click();
 
+            document.body.removeChild(link);
 
-        document.body.removeChild(
-            link
-        );
+            window.URL.revokeObjectURL(fileUrl);
+
+        } catch (err) {
+
+            console.error("Highlight download error:", err);
+
+            setError(
+                err.message ||
+                "Unable to download the highlighted PDF."
+            );
+
+        } finally {
+
+            setDownloading(false);
+
+        }
     };
 
 
@@ -268,9 +260,7 @@ function Highlight({
     const handleBackHome = () => {
 
         if (onBackHome) {
-
             onBackHome();
-
         }
 
     };
@@ -293,11 +283,10 @@ function Highlight({
             }}
         >
 
-            {/* ====================================================
-                BACK BUTTON
-            ==================================================== */}
+            {/* BACK BUTTON */}
 
             <button
+                type="button"
                 onClick={handleBackHome}
                 style={{
                     background: "#2563eb",
@@ -315,9 +304,7 @@ function Highlight({
             </button>
 
 
-            {/* ====================================================
-                MAIN CONTAINER
-            ==================================================== */}
+            {/* MAIN CONTAINER */}
 
             <div
                 style={{
@@ -327,10 +314,7 @@ function Highlight({
                 }}
             >
 
-
-                {/* =================================================
-                    HEADER
-                ================================================= */}
+                {/* HEADER */}
 
                 <div
                     style={{
@@ -348,7 +332,6 @@ function Highlight({
                         🖍️
                     </div>
 
-
                     <h1
                         style={{
                             margin: "0 0 10px",
@@ -359,7 +342,6 @@ function Highlight({
                     >
                         Highlight PDF
                     </h1>
-
 
                     <p
                         style={{
@@ -376,9 +358,7 @@ function Highlight({
                 </div>
 
 
-                {/* =================================================
-                    FORM CARD
-                ================================================= */}
+                {/* FORM CARD */}
 
                 <div
                     style={{
@@ -386,15 +366,11 @@ function Highlight({
                         border: "1px solid #334155",
                         borderRadius: "16px",
                         padding: "30px",
-                        boxShadow:
-                            "0 10px 30px rgba(0,0,0,0.25)"
+                        boxShadow: "0 10px 30px rgba(0,0,0,0.25)"
                     }}
                 >
 
-
-                    {/* =================================================
-                        SELECT PDF
-                    ================================================= */}
+                    {/* SELECT PDF */}
 
                     <div
                         style={{
@@ -414,14 +390,11 @@ function Highlight({
                             📄 Select PDF
                         </label>
 
-
                         <select
                             value={selectedPdf}
                             onChange={(e) => {
 
-                                setSelectedPdf(
-                                    e.target.value
-                                );
+                                setSelectedPdf(e.target.value);
 
                                 setMessage("");
                                 setError("");
@@ -446,7 +419,6 @@ function Highlight({
                                 -- Select a PDF --
                             </option>
 
-
                             {pdfList.map((pdf) => (
 
                                 <option
@@ -463,9 +435,7 @@ function Highlight({
                     </div>
 
 
-                    {/* =================================================
-                        WORD
-                    ================================================= */}
+                    {/* WORD */}
 
                     <div
                         style={{
@@ -485,15 +455,12 @@ function Highlight({
                             🔍 Word to Highlight
                         </label>
 
-
                         <input
                             type="text"
                             value={word}
                             onChange={(e) => {
 
-                                setWord(
-                                    e.target.value
-                                );
+                                setWord(e.target.value);
 
                                 setMessage("");
                                 setError("");
@@ -516,9 +483,7 @@ function Highlight({
                     </div>
 
 
-                    {/* =================================================
-                        OUTPUT FILE
-                    ================================================= */}
+                    {/* OUTPUT FILE */}
 
                     <div
                         style={{
@@ -538,15 +503,12 @@ function Highlight({
                             💾 Output File Name
                         </label>
 
-
                         <input
                             type="text"
                             value={outputFileName}
                             onChange={(e) => {
 
-                                setOutputFileName(
-                                    e.target.value
-                                );
+                                setOutputFileName(e.target.value);
 
                             }}
                             placeholder="highlighted.pdf"
@@ -566,31 +528,22 @@ function Highlight({
                     </div>
 
 
-                    {/* =================================================
-                        HIGHLIGHT BUTTON
-                    ================================================= */}
+                    {/* HIGHLIGHT BUTTON */}
 
                     <button
-                        onClick={
-                            handleHighlightWord
-                        }
-                        disabled={loading}
+                        type="button"
+                        onClick={handleHighlightWord}
+                        disabled={loading || downloading}
                         style={{
                             width: "100%",
                             padding: "14px 20px",
                             borderRadius: "9px",
                             border: "none",
-                            background:
-                                loading
-                                    ? "#64748b"
-                                    : "#2563eb",
+                            background: loading ? "#64748b" : "#2563eb",
                             color: "#ffffff",
                             fontSize: "16px",
                             fontWeight: "700",
-                            cursor:
-                                loading
-                                    ? "not-allowed"
-                                    : "pointer"
+                            cursor: loading ? "not-allowed" : "pointer"
                         }}
                     >
 
@@ -602,9 +555,7 @@ function Highlight({
                     </button>
 
 
-                    {/* =================================================
-                        ERROR
-                    ================================================= */}
+                    {/* ERROR */}
 
                     {error && (
 
@@ -626,9 +577,7 @@ function Highlight({
                     )}
 
 
-                    {/* =================================================
-                        SUCCESS
-                    ================================================= */}
+                    {/* SUCCESS */}
 
                     {message && (
 
@@ -650,9 +599,7 @@ function Highlight({
                     )}
 
 
-                    {/* =================================================
-                        DOWNLOAD
-                    ================================================= */}
+                    {/* DOWNLOAD */}
 
                     {resultFileName && (
 
@@ -671,6 +618,7 @@ function Highlight({
                                 }}
                             >
                                 📄 Generated file:
+
                                 <strong
                                     style={{
                                         color: "#ffffff",
@@ -679,26 +627,30 @@ function Highlight({
                                 >
                                     {resultFileName}
                                 </strong>
+
                             </p>
 
-
                             <button
-                                onClick={
-                                    handleDownload
-                                }
+                                type="button"
+                                onClick={handleDownload}
+                                disabled={downloading}
                                 style={{
                                     padding: "12px 22px",
                                     borderRadius: "8px",
-                                    border:
-                                        "1px solid #60a5fa",
-                                    background: "#1d4ed8",
+                                    border: "1px solid #60a5fa",
+                                    background: downloading ? "#64748b" : "#1d4ed8",
                                     color: "#ffffff",
                                     fontSize: "15px",
                                     fontWeight: "700",
-                                    cursor: "pointer"
+                                    cursor: downloading ? "not-allowed" : "pointer"
                                 }}
                             >
-                                ⬇️ Download Highlighted PDF
+
+                                {downloading
+                                    ? "⏳ Downloading..."
+                                    : "⬇️ Download Highlighted PDF"
+                                }
+
                             </button>
 
                         </div>
