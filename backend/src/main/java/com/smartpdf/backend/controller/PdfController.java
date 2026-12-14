@@ -1177,42 +1177,74 @@ public ResponseEntity<?> imagesToPdf(
     }
 }
 
-    @PostMapping("/permissions/{id}")
-    public ResponseEntity<?> protectWithPermissions(
-            @PathVariable("id") Long id,
-            @RequestParam("ownerPassword") String ownerPassword,
-            @RequestParam("userPassword") String userPassword,
-            @RequestParam("allowPrinting") boolean allowPrinting,
-            @RequestParam("allowCopying") boolean allowCopying,
-            @RequestParam("allowModification") boolean allowModification,
-            @RequestParam("outputFileName") String outputFileName) {
+   
+@PostMapping("/permissions/{id}")
+public ResponseEntity<?> protectWithPermissions(
+        @PathVariable("id") Long id,
+        @RequestParam("ownerPassword") String ownerPassword,
+        @RequestParam(value = "userPassword", defaultValue = "") String userPassword,
+        @RequestParam("allowPrinting") boolean allowPrinting,
+        @RequestParam("allowCopying") boolean allowCopying,
+        @RequestParam("allowModification") boolean allowModification,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
+    try {
 
-            String result = pdfPermissionService.protectWithPermissions(
-                    id,
-                    ownerPassword,
-                    userPassword,
-                    allowPrinting,
-                    allowCopying,
-                    allowModification,
-                    outputFileName
-            );
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
+        if (guestId == null || guestId.isBlank()) {
             return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error setting PDF permissions: "
-                                    + e.getMessage()
-                    );
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "error",
+                            "Guest session not found. Please refresh and try again."
+                    ));
         }
+
+        String fileName =
+                pdfPermissionService.protectWithPermissions(
+                        id,
+                        guestId,
+                        ownerPassword,
+                        userPassword,
+                        allowPrinting,
+                        allowCopying,
+                        allowModification,
+                        outputFileName
+                );
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message",
+                        "PDF permissions applied successfully!",
+                        "fileName",
+                        fileName,
+                        "downloadUrl",
+                        "/api/pdfs/download-file/" +
+                                UriUtils.encodePathSegment(
+                                        fileName,
+                                        StandardCharsets.UTF_8
+                                )
+                )
+        );
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity
+                .badRequest()
+                .body(Map.of(
+                        "error",
+                        "Error setting PDF permissions: " +
+                                e.getMessage()
+                ));
     }
+}
+
     @PostMapping("/thumbnails/{id}")
     public ResponseEntity<?> generateThumbnails(
             @PathVariable("id") Long id,
