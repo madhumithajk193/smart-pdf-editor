@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -8,25 +9,31 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.awt.Color;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class PdfHighlightService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
-    private final Path uploadDir = Paths.get("uploads");
+    public PdfHighlightService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
+
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     public String highlightArea(
             Long id,
+            String guestId,
             int pageNumber,
             float x,
             float y,
@@ -35,71 +42,135 @@ public class PdfHighlightService {
             String outputFileName
     ) throws IOException {
 
-        // Find PDF from database
-        PdfFile pdfFile = pdfRepository.findById(id)
-                .orElseThrow(() -> new IOException("PDF not found"));
-
-        // Get original PDF path
-        Path inputPath = Paths.get(pdfFile.getFilePath());
-
-        // Check whether PDF exists
-        if (!Files.exists(inputPath)) {
-            throw new IOException("Source PDF file not found");
+        if (guestId == null || guestId.isBlank()) {
+            throw new IOException("Guest session not found.");
         }
 
-        // Create uploads folder if it does not exist
-        if (!Files.exists(uploadDir)) {
-            Files.createDirectories(uploadDir);
+        if (outputFileName == null || outputFileName.isBlank()) {
+            throw new IOException("Output file name cannot be empty.");
         }
 
-        // Create output path
-        Path outputPath = uploadDir.resolve(outputFileName);
+        if (width <= 0 || height <= 0) {
+            throw new IOException("Highlight width and height must be positive.");
+        }
 
-        // Load PDF
-        try (PDDocument document = Loader.loadPDF(inputPath.toFile())) {
+        PdfFile originalPdf = pdfRepository.findByIdAndGuestId(id, guestId)
+                .orElseThrow(() ->
+                        new IOException("PDF not found or access denied."));
 
-            // Check page number
-            if (pageNumber < 0 ||
-                    pageNumber >= document.getNumberOfPages()) {
+        String safeName = outputFileName.trim()
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
 
-                throw new IOException("Invalid page number");
+        if (!safeName.toLowerCase().endsWith(".pdf")) {
+            safeName += ".pdf";
+        }
+
+        String baseName = safeName.substring(0, safeName.length() - 4);
+
+        String uniqueFileName =
+                baseName + "-" + UUID.randomUUID() + ".pdf";
+
+        String objectKey =
+                "highlighted-pdfs/" + UUID.randomUUID() + "/" + uniqueFileName;
+
+        Path inputPath = null;
+        Path outputPath = null;
+        boolean uploaded = false;
+
+        try {
+
+            // Download original PDF from Backblaze B2
+            inputPath = storageService.downloadFile(
+                    originalPdf.getFilePath()
+            );
+
+            if (inputPath == null || !Files.exists(inputPath)) {
+                throw new IOException("Unable to download the source PDF.");
             }
 
-            // Get requested page
-            PDPage page = document.getPage(pageNumber);
+            outputPath = Files.createTempFile(
+                    "highlighted-pdf-", ".pdf"
+            );
 
-            // Add highlight rectangle
-            try (PDPageContentStream contentStream =
-                         new PDPageContentStream(
-                                 document,
-                                 page,
-                                 PDPageContentStream.AppendMode.APPEND,
-                                 true,
-                                 true
-                         )) {
+            try (PDDocument document = Loader.loadPDF(inputPath.toFile())) {
 
-                // Set highlight color
-                contentStream.setNonStrokingColor(
-                        new Color(255, 255, 0, 100)
-                );
+                if (pageNumber < 0 ||
+                        pageNumber >= document.getNumberOfPages()) {
+                    throw new IOException("Invalid page number.");
+                }
 
-                // Draw rectangle
-                contentStream.addRect(
-                        x,
-                        y,
-                        width,
-                        height
-                );
+                PDPage page = document.getPage(pageNumber);
 
-                // Fill rectangle
-                contentStream.fill();
+                try (PDPageContentStream contentStream =
+                             new PDPageContentStream(
+                                     document,
+                                     page,
+                                     PDPageContentStream.AppendMode.APPEND,
+                                     true,
+                                     true)) {
+
+                    // Yellow highlight
+                    contentStream.setNonStrokingColor(Color.YELLOW);
+
+                    contentStream.addRect(x, y, width, height);
+                    contentStream.fill();
+                }
+
+                document.save(outputPath.toFile());
             }
 
-            // Save modified PDF
-            document.save(outputPath.toFile());
-        }
+            if (Files.size(outputPath) == 0) {
+                throw new IOException("Generated PDF is empty.");
+            }
 
-        // Return generated file path
-        return outputPath.toAbsolutePath().toString();
+            // Upload highlighted PDF to Backblaze B2
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
+
+            // Save generated PDF with the same guest identity
+            PdfFile highlightedPdf = new PdfFile();
+            highlightedPdf.setFileName(uniqueFileName);
+            highlightedPdf.setFilePath(objectKey);
+            highlightedPdf.setFileSize(Files.size(outputPath));
+            highlightedPdf.setGuestId(guestId);
+
+            pdfRepository.save(highlightedPdf);
+
+            return uniqueFileName;
+
+        } catch (Exception e) {
+
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
+
+            throw new IOException(
+                    "Error highlighting PDF: " + e.getMessage(), e
+            );
+
+        } finally {
+
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (IOException ignored) {
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                }
+            }
+        }
     }
 }
