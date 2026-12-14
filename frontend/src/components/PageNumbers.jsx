@@ -1,4 +1,10 @@
+
 import { useState } from "react";
+
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function PageNumbers({ pdfList, onPageNumberSuccess }) {
 
@@ -10,62 +16,43 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
     const [outputFileName, setOutputFileName] =
         useState("numbered.pdf");
 
-    const [loading, setLoading] =
-        useState(false);
+    const [loading, setLoading] = useState(false);
+    const [message, setMessage] = useState("");
+    const [error, setError] = useState("");
+    const [downloadReady, setDownloadReady] = useState(false);
+    const [downloadUrl, setDownloadUrl] = useState("");
 
-    const [message, setMessage] =
-        useState("");
-
-    const [error, setError] =
-        useState("");
-
-    const [downloadReady, setDownloadReady] =
-        useState(false);
-
-
-    /* =====================================================
-       ADD PAGE NUMBERS
-    ===================================================== */
+    // =====================================================
+    // ADD PAGE NUMBERS
+    // =====================================================
 
     const handlePageNumbers = async () => {
 
         setMessage("");
         setError("");
         setDownloadReady(false);
+        setDownloadUrl("");
 
         if (!selectedPdf) {
-
             setError("Please select a PDF.");
-
             return;
         }
-
 
         if (
             !startingPageNumber ||
+            !Number.isInteger(Number(startingPageNumber)) ||
             Number(startingPageNumber) < 1
         ) {
-
-            setError(
-                "Starting page number must be 1 or greater."
-            );
-
+            setError("Starting page number must be 1 or greater.");
             return;
         }
-
 
         if (!outputFileName.trim()) {
-
-            setError(
-                "Please enter an output file name."
-            );
-
+            setError("Please enter an output file name.");
             return;
         }
 
-
         setLoading(true);
-
 
         try {
 
@@ -81,76 +68,133 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
                 outputFileName
             );
 
-
             const response = await fetch(
-
-                `http://localhost:8080/api/pdfs/add-page-numbers/${selectedPdf}`,
-
+                `${API_BASE_URL}/api/pdfs/add-page-numbers/${selectedPdf}`,
                 {
                     method: "POST",
-
                     headers: {
                         "Content-Type":
                             "application/x-www-form-urlencoded"
                     },
-
+                    credentials: "include",
                     body: params.toString()
                 }
-
             );
 
+            const responseText = await response.text();
 
-            const result =
-                await response.text();
+            let result;
 
-
-            if (!response.ok) {
-
-                throw new Error(result);
-
+            try {
+                result = JSON.parse(responseText);
+            } catch {
+                result = { error: responseText };
             }
 
+            if (!response.ok) {
+                throw new Error(
+                    result.error ||
+                    result.message ||
+                    "Failed to add page numbers."
+                );
+            }
+
+            if (!result.fileName) {
+                throw new Error(
+                    "The server did not return the generated PDF filename."
+                );
+            }
 
             setMessage(
+                result.message ||
                 "Page numbers added successfully!"
+            );
+
+            const finalDownloadUrl =
+                result.downloadUrl ||
+                `/api/pdfs/download-file/${encodeURIComponent(result.fileName)}`;
+
+            setDownloadUrl(
+                finalDownloadUrl.startsWith("http")
+                    ? finalDownloadUrl
+                    : `${API_BASE_URL}${finalDownloadUrl}`
             );
 
             setDownloadReady(true);
 
-
             if (onPageNumberSuccess) {
-
                 onPageNumberSuccess();
-
             }
-
 
         } catch (err) {
 
-            console.error(
-                "Page numbering error:",
-                err
-            );
-
+            console.error("Page numbering error:", err);
 
             setError(
-                err.message ||
-                "Failed to add page numbers."
+                err.message || "Failed to add page numbers."
             );
 
-
         } finally {
-
             setLoading(false);
-
         }
-
     };
 
+    // =====================================================
+    // DOWNLOAD NUMBERED PDF
+    // =====================================================
 
-    /* =====================================================
-       RENDER
-    ===================================================== */
+    const handleDownload = async () => {
+
+        if (!downloadUrl) {
+            setError("Download URL is unavailable.");
+            return;
+        }
+
+        try {
+
+            setError("");
+
+            const response = await fetch(downloadUrl, {
+                method: "GET",
+                credentials: "include"
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+
+                throw new Error(
+                    errorText || "Unable to download numbered PDF."
+                );
+            }
+
+            const blob = await response.blob();
+
+            const blobUrl = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = blobUrl;
+            link.download = "numbered.pdf";
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(blobUrl);
+
+        } catch (err) {
+
+            console.error("PDF download error:", err);
+
+            setError(
+                err.message || "Failed to download numbered PDF."
+            );
+        }
+    };
+
+    // =====================================================
+    // RENDER
+    // =====================================================
 
     return (
 
@@ -160,22 +204,17 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
                 🔢 Add Page Numbers
             </h2>
 
-
             <p>
                 Add page numbers to your PDF document.
             </p>
 
-
-            {/* =================================================
-                SELECT PDF
-            ================================================= */}
+            {/* SELECT PDF */}
 
             <div className="formGroup">
 
                 <label>
                     📄 Select PDF
                 </label>
-
 
                 <select
                     value={selectedPdf}
@@ -187,7 +226,6 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
                     <option value="">
                         -- Select PDF --
                     </option>
-
 
                     {pdfList &&
                         pdfList.map((pdf) => (
@@ -206,10 +244,7 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
 
             </div>
 
-
-            {/* =================================================
-                STARTING PAGE NUMBER
-            ================================================= */}
+            {/* STARTING PAGE NUMBER */}
 
             <div className="formGroup">
 
@@ -217,24 +252,19 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
                     🔢 Starting Number
                 </label>
 
-
                 <input
                     type="number"
                     min="1"
+                    step="1"
                     value={startingPageNumber}
                     onChange={(e) =>
-                        setStartingPageNumber(
-                            e.target.value
-                        )
+                        setStartingPageNumber(e.target.value)
                     }
                 />
 
             </div>
 
-
-            {/* =================================================
-                OUTPUT FILE NAME
-            ================================================= */}
+            {/* OUTPUT FILE NAME */}
 
             <div className="formGroup">
 
@@ -242,24 +272,18 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
                     💾 Output File Name
                 </label>
 
-
                 <input
                     type="text"
                     value={outputFileName}
                     onChange={(e) =>
-                        setOutputFileName(
-                            e.target.value
-                        )
+                        setOutputFileName(e.target.value)
                     }
                     placeholder="numbered.pdf"
                 />
 
             </div>
 
-
-            {/* =================================================
-                ADD BUTTON
-            ================================================= */}
+            {/* ADD BUTTON */}
 
             <button
                 className="actionButton"
@@ -274,25 +298,17 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
 
             </button>
 
-
-            {/* =================================================
-                ERROR
-            ================================================= */}
+            {/* ERROR */}
 
             {error && (
 
                 <div className="errorMessage">
-
                     ❌ {error}
-
                 </div>
 
             )}
 
-
-            {/* =================================================
-                SUCCESS + DOWNLOAD
-            ================================================= */}
+            {/* SUCCESS + DOWNLOAD */}
 
             {message && (
 
@@ -300,26 +316,17 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
 
                     ✅ {message}
 
-
                     {downloadReady && (
 
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
+                        <div style={{ marginTop: "15px" }}>
 
-                            <a
-                                href={
-                                    `http://localhost:8080/api/pdfs/download-file/${outputFileName}`
-                                }
-                                download
+                            <button
+                                type="button"
+                                onClick={handleDownload}
                                 className="downloadButton"
                             >
-
                                 ⬇️ Download Numbered PDF
-
-                            </a>
+                            </button>
 
                         </div>
 
@@ -330,9 +337,7 @@ function PageNumbers({ pdfList, onPageNumberSuccess }) {
             )}
 
         </div>
-
     );
-
 }
 
 export default PageNumbers;
