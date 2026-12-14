@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -10,32 +11,37 @@ import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 @Service
 public class PdfWordHighlightService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
+    public PdfWordHighlightService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
+
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     // ============================================================
-    // MAIN METHOD
+    // MAIN METHOD - B2 + GUEST SUPPORT
     // ============================================================
 
     public String highlightWord(
             Long pdfId,
+            String guestId,
             String word,
             String outputFileName
     ) throws IOException {
@@ -44,214 +50,206 @@ public class PdfWordHighlightService {
             throw new IOException("PDF ID is required.");
         }
 
-        if (word == null || word.trim().isEmpty()) {
-            throw new IOException(
-                    "Please enter a word or text to highlight."
-            );
+        if (guestId == null || guestId.isBlank()) {
+            throw new IOException("Guest session not found.");
         }
 
+        if (word == null || word.trim().isEmpty()) {
+            throw new IOException("Please enter a word or text to highlight.");
+        }
 
         // --------------------------------------------------------
-        // FIND PDF
+        // FIND PDF USING GUEST ID
         // --------------------------------------------------------
 
-        PdfFile pdfFile =
-                pdfRepository.findById(pdfId)
-                        .orElseThrow(() ->
-                                new IOException(
-                                        "PDF not found with ID: "
-                                                + pdfId
-                                )
-                        );
-
-
-        File inputFile =
-                new File(
-                        pdfFile.getFilePath()
+        PdfFile pdfFile = pdfRepository
+                .findByIdAndGuestId(pdfId, guestId)
+                .orElseThrow(() ->
+                        new IOException("PDF not found or access denied.")
                 );
 
+        // --------------------------------------------------------
+        // PREPARE OUTPUT FILENAME
+        // --------------------------------------------------------
 
-        if (!inputFile.exists()) {
-            throw new IOException(
-                    "PDF file does not exist: "
-                            + pdfFile.getFilePath()
-            );
+        if (outputFileName == null || outputFileName.trim().isEmpty()) {
+            outputFileName = "highlighted.pdf";
         }
 
+        String safeFileName = outputFileName.trim()
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
 
-        // --------------------------------------------------------
-        // OUTPUT DIRECTORY
-        // --------------------------------------------------------
+        if (!safeFileName.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            safeFileName += ".pdf";
+        }
 
-        Path uploadDirectory =
-                Paths.get(
-                                System.getProperty("user.dir"),
-                                "uploads"
-                        )
-                        .toAbsolutePath()
-                        .normalize();
-
-        Files.createDirectories(
-                uploadDirectory
+        String baseName = safeFileName.substring(
+                0, safeFileName.length() - 4
         );
 
+        String uniqueFileName =
+                baseName + "-" + UUID.randomUUID() + ".pdf";
 
         // --------------------------------------------------------
-        // OUTPUT FILE
+        // TEMPORARY FILES AND B2 OBJECT KEY
         // --------------------------------------------------------
 
-        if (outputFileName == null ||
-                outputFileName.trim().isEmpty()) {
+        Path inputPath = null;
+        Path outputPath = null;
 
-            outputFileName =
-                    "highlighted.pdf";
-        }
+        String objectKey =
+                "word-highlighted-pdfs/" +
+                UUID.randomUUID() + "/" +
+                uniqueFileName;
 
+        boolean uploaded = false;
 
-        outputFileName =
-                Paths.get(
-                                outputFileName
-                        )
-                        .getFileName()
-                        .toString();
+        try {
 
+            // ----------------------------------------------------
+            // DOWNLOAD ORIGINAL PDF FROM BACKBLAZE B2
+            // ----------------------------------------------------
 
-        if (!outputFileName
-                .toLowerCase(Locale.ROOT)
-                .endsWith(".pdf")) {
-
-            outputFileName += ".pdf";
-        }
-
-
-        Path outputPath =
-                uploadDirectory
-                        .resolve(outputFileName)
-                        .normalize();
-
-
-        // --------------------------------------------------------
-        // NORMALIZE SEARCH WORD
-        // --------------------------------------------------------
-
-        String searchWord =
-                normalizeForSearch(word);
-
-
-        if (searchWord.isEmpty()) {
-            throw new IOException(
-                    "Search word is empty."
+            inputPath = storageService.downloadFile(
+                    pdfFile.getFilePath()
             );
-        }
 
-
-        // --------------------------------------------------------
-        // LOAD PDF
-        // --------------------------------------------------------
-
-        try (
-                PDDocument document =
-                        Loader.loadPDF(inputFile)
-        ) {
-
-            for (
-                    int pageIndex = 0;
-                    pageIndex < document.getNumberOfPages();
-                    pageIndex++
-            ) {
-
-                PDPage page =
-                        document.getPage(
-                                pageIndex
-                        );
-
-
-                // ------------------------------------------------
-                // EXTRACT POSITIONS
-                // ------------------------------------------------
-
-                PositionExtractor extractor =
-                        new PositionExtractor();
-
-
-                extractor.setStartPage(
-                        pageIndex + 1
+            if (inputPath == null || !Files.exists(inputPath)) {
+                throw new IOException(
+                        "Unable to download original PDF from storage."
                 );
+            }
 
-                extractor.setEndPage(
-                        pageIndex + 1
-                );
+            // ----------------------------------------------------
+            // CREATE TEMPORARY OUTPUT FILE
+            // ----------------------------------------------------
 
-                extractor.setSortByPosition(
-                        true
-                );
+            outputPath = Files.createTempFile(
+                    "word-highlighted-",
+                    ".pdf"
+            );
 
+            // ----------------------------------------------------
+            // NORMALIZE SEARCH WORD
+            // ----------------------------------------------------
 
-                extractor.getText(
-                        document
-                );
+            String searchWord = normalizeForSearch(word);
 
+            if (searchWord.isEmpty()) {
+                throw new IOException("Search word is empty.");
+            }
 
-                List<TextPosition> positions =
-                        extractor.getPositions();
+            // ----------------------------------------------------
+            // LOAD AND PROCESS PDF
+            // ----------------------------------------------------
 
+            try (PDDocument document =
+                         Loader.loadPDF(inputPath.toFile())) {
 
-                if (positions.isEmpty()) {
-                    continue;
+                for (int pageIndex = 0;
+                     pageIndex < document.getNumberOfPages();
+                     pageIndex++) {
+
+                    PDPage page = document.getPage(pageIndex);
+
+                    PositionExtractor extractor =
+                            new PositionExtractor();
+
+                    extractor.setStartPage(pageIndex + 1);
+                    extractor.setEndPage(pageIndex + 1);
+                    extractor.setSortByPosition(true);
+
+                    extractor.getText(document);
+
+                    List<TextPosition> positions =
+                            extractor.getPositions();
+
+                    if (positions.isEmpty()) {
+                        continue;
+                    }
+
+                    List<TextMatch> matches =
+                            findMatches(positions, searchWord);
+
+                    for (TextMatch match : matches) {
+                        addUnderline(document, page, match);
+                    }
                 }
 
+                document.save(outputPath.toFile());
+            }
 
-                // ------------------------------------------------
-                // FIND ACTUAL WORD
-                // ------------------------------------------------
+            // ----------------------------------------------------
+            // VERIFY OUTPUT
+            // ----------------------------------------------------
 
-                List<TextMatch> matches =
-                        findMatches(
-                                positions,
-                                searchWord
-                        );
+            if (!Files.exists(outputPath) ||
+                    Files.size(outputPath) == 0) {
 
+                throw new IOException(
+                        "Highlighted PDF was not created."
+                );
+            }
 
-                // ------------------------------------------------
-                // UNDERLINE MATCHES
-                // ------------------------------------------------
+            // ----------------------------------------------------
+            // UPLOAD RESULT TO BACKBLAZE B2
+            // ----------------------------------------------------
 
-                for (
-                        TextMatch match :
-                        matches
-                ) {
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
 
-                    addUnderline(
-                            document,
-                            page,
-                            match
-                    );
+            // ----------------------------------------------------
+            // SAVE NEW PDF RECORD
+            // ----------------------------------------------------
+
+            PdfFile highlightedPdf = new PdfFile();
+
+            highlightedPdf.setFileName(uniqueFileName);
+            highlightedPdf.setFilePath(objectKey);
+            highlightedPdf.setFileSize(Files.size(outputPath));
+            highlightedPdf.setGuestId(guestId);
+
+            pdfRepository.save(highlightedPdf);
+
+            return uniqueFileName;
+
+        } catch (Exception e) {
+
+            // Remove uploaded object if database save fails
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupError) {
+                    e.addSuppressed(cleanupError);
                 }
             }
 
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
 
-            // ----------------------------------------------------
-            // SAVE
-            // ----------------------------------------------------
-
-            document.save(
-                    outputPath.toFile()
-            );
-        }
-
-
-        if (!Files.exists(outputPath)) {
             throw new IOException(
-                    "Highlighted PDF was not created."
+                    "Error highlighting word: " + e.getMessage(), e
             );
+
+        } finally {
+
+            // Clean temporary files
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (IOException ignored) {
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                }
+            }
         }
-
-
-        return outputPath
-                .toAbsolutePath()
-                .toString();
     }
-
 
     // ============================================================
     // FIND MATCHES
@@ -259,297 +257,114 @@ public class PdfWordHighlightService {
 
     private List<TextMatch> findMatches(
             List<TextPosition> positions,
-            String searchWord
-    ) {
+            String searchWord) {
 
-        List<TextMatch> matches =
-                new ArrayList<>();
+        List<TextMatch> matches = new ArrayList<>();
 
+        StringBuilder searchableText = new StringBuilder();
+        List<TextPosition> characterPositions = new ArrayList<>();
 
-        /*
-         * IMPORTANT:
-         *
-         * We create TWO things together:
-         *
-         * searchableText
-         * characterPositions
-         *
-         * If a character is included in searchableText,
-         * its exact TextPosition is stored at the same index.
-         *
-         * Spaces are ignored for SEARCHING, but the mapping
-         * between characters and their PDF positions remains
-         * correct.
-         */
+        for (TextPosition position : positions) {
 
+            String unicode = position.getUnicode();
 
-        StringBuilder searchableText =
-                new StringBuilder();
-
-
-        List<TextPosition> characterPositions =
-                new ArrayList<>();
-
-
-        // --------------------------------------------------------
-        // BUILD SEARCHABLE TEXT
-        // --------------------------------------------------------
-
-        for (
-                TextPosition position :
-                positions
-        ) {
-
-            String unicode =
-                    position.getUnicode();
-
-
-            if (unicode == null ||
-                    unicode.isEmpty()) {
-
+            if (unicode == null || unicode.isEmpty()) {
                 continue;
             }
 
+            for (int i = 0; i < unicode.length(); i++) {
 
-            for (
-                    int i = 0;
-                    i < unicode.length();
-                    i++
-            ) {
-
-                char c =
-                        unicode.charAt(i);
-
-
-                /*
-                 * Ignore whitespace while searching.
-                 *
-                 * Example:
-                 *
-                 * PDFText
-                 *
-                 * PDF Text
-                 *
-                 * PDF   Text
-                 *
-                 * all become:
-                 *
-                 * pdftext
-                 */
+                char c = unicode.charAt(i);
 
                 if (Character.isWhitespace(c)) {
                     continue;
                 }
 
-
                 searchableText.append(
                         Character.toLowerCase(c)
                 );
 
-
-                characterPositions.add(
-                        position
-                );
+                characterPositions.add(position);
             }
         }
 
-
-        String pdfText =
-                searchableText.toString();
-
-
-        // --------------------------------------------------------
-        // SEARCH
-        // --------------------------------------------------------
+        String pdfText = searchableText.toString();
 
         int fromIndex = 0;
 
+        while (fromIndex < pdfText.length()) {
 
-        while (
-                fromIndex <
-                        pdfText.length()
-        ) {
-
-            int foundIndex =
-                    pdfText.indexOf(
-                            searchWord,
-                            fromIndex
-                    );
-
+            int foundIndex = pdfText.indexOf(
+                    searchWord, fromIndex
+            );
 
             if (foundIndex == -1) {
                 break;
             }
 
+            int endIndex = foundIndex + searchWord.length();
 
-            int endIndex =
-                    foundIndex +
-                            searchWord.length();
+            List<TextPosition> matchedPositions = new ArrayList<>();
 
+            for (int i = foundIndex; i < endIndex; i++) {
 
-            // ----------------------------------------------------
-            // GET EXACT POSITIONS
-            // ----------------------------------------------------
-
-            List<TextPosition> matchedPositions =
-                    new ArrayList<>();
-
-
-            for (
-                    int i = foundIndex;
-                    i < endIndex;
-                    i++
-            ) {
-
-                if (
-                        i <
-                                characterPositions.size()
-                ) {
-
-                    matchedPositions.add(
-                            characterPositions.get(i)
-                    );
+                if (i < characterPositions.size()) {
+                    matchedPositions.add(characterPositions.get(i));
                 }
             }
 
-
-            // ----------------------------------------------------
-            // CREATE MATCH
-            // ----------------------------------------------------
-
-            TextMatch match =
-                    createTextMatch(
-                            matchedPositions
-                    );
-
+            TextMatch match = createTextMatch(matchedPositions);
 
             if (match != null) {
                 matches.add(match);
             }
 
-
-            // ----------------------------------------------------
-            // SEARCH NEXT OCCURRENCE
-            // ----------------------------------------------------
-
-            fromIndex =
-                    foundIndex +
-                            Math.max(
-                                    searchWord.length(),
-                                    1
-                            );
+            fromIndex = foundIndex +
+                    Math.max(searchWord.length(), 1);
         }
-
 
         return matches;
     }
 
-
     // ============================================================
-    // CREATE MATCH FROM REAL PDF POSITIONS
+    // CREATE MATCH
     // ============================================================
 
     private TextMatch createTextMatch(
-            List<TextPosition> positions
-    ) {
+            List<TextPosition> positions) {
 
-        if (positions == null ||
-                positions.isEmpty()) {
-
+        if (positions == null || positions.isEmpty()) {
             return null;
         }
 
+        float minX = Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE;
+        float maxY = -Float.MAX_VALUE;
 
-        float minX =
-                Float.MAX_VALUE;
+        for (TextPosition position : positions) {
 
-        float minY =
-                Float.MAX_VALUE;
+            float x = position.getXDirAdj();
+            float y = position.getYDirAdj();
+            float width = position.getWidthDirAdj();
+            float height = position.getHeightDir();
 
-        float maxX =
-                -Float.MAX_VALUE;
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
 
-        float maxY =
-                -Float.MAX_VALUE;
-
-
-        // --------------------------------------------------------
-        // GET EXACT BOUNDING BOX
-        // --------------------------------------------------------
-
-        for (
-                TextPosition position :
-                positions
-        ) {
-
-            float x =
-                    position.getXDirAdj();
-
-
-            float y =
-                    position.getYDirAdj();
-
-
-            float width =
-                    position.getWidthDirAdj();
-
-
-            float height =
-                    position.getHeightDir();
-
-
-            minX =
-                    Math.min(
-                            minX,
-                            x
-                    );
-
-
-            minY =
-                    Math.min(
-                            minY,
-                            y
-                    );
-
-
-            maxX =
-                    Math.max(
-                            maxX,
-                            x + width
-                    );
-
-
-            maxY =
-                    Math.max(
-                            maxY,
-                            y + height
-                    );
+            maxX = Math.max(maxX, x + width);
+            maxY = Math.max(maxY, y + height);
         }
 
+        float width = maxX - minX;
+        float height = maxY - minY;
 
-        float width =
-                maxX - minX;
-
-
-        float height =
-                maxY - minY;
-
-
-        if (width <= 0 ||
-                height <= 0) {
-
+        if (width <= 0 || height <= 0) {
             return null;
         }
 
-
-        return new TextMatch(
-                minX,
-                minY,
-                width,
-                height
-        );
+        return new TextMatch(minX, minY, width, height);
     }
-
 
     // ============================================================
     // DRAW UNDERLINE
@@ -558,153 +373,60 @@ public class PdfWordHighlightService {
     private void addUnderline(
             PDDocument document,
             PDPage page,
-            TextMatch match
-    ) throws IOException {
+            TextMatch match) throws IOException {
 
-
-        float pageHeight =
-                page.getMediaBox()
-                        .getHeight();
-
-
-        /*
-         * PDFBox TextPosition Y starts from the TOP.
-         *
-         * PDF drawing coordinates start from the BOTTOM.
-         *
-         * Convert the position.
-         */
+        float pageHeight = page.getMediaBox().getHeight();
 
         float textBottom =
-                pageHeight
-                        - match.y
-                        - match.height;
+                pageHeight - match.y - match.height;
 
+        float underlineY = textBottom + 1.0f;
 
-        /*
-         * Small gap between text and underline.
-         */
+        float startX = match.x;
+        float endX = match.x + match.width;
 
-        float underlineY =
-                textBottom + 1.0f;
+        try (PDPageContentStream contentStream =
+                     new PDPageContentStream(
+                             document,
+                             page,
+                             PDPageContentStream.AppendMode.APPEND,
+                             true,
+                             true)) {
 
+            contentStream.setStrokingColor(0, 0, 0);
+            contentStream.setLineWidth(1.2f);
 
-        float startX =
-                match.x;
-
-
-        float endX =
-                match.x +
-                        match.width;
-
-
-        try (
-                PDPageContentStream contentStream =
-                        new PDPageContentStream(
-                                document,
-                                page,
-                                PDPageContentStream.AppendMode.APPEND,
-                                true,
-                                true
-                        )
-        ) {
-
-
-            // ----------------------------------------------------
-            // UNDERLINE COLOR
-            // ----------------------------------------------------
-
-            // BLACK
-            contentStream.setStrokingColor(
-                    0,
-                    0,
-                    0
-            );
-
-
-            // ----------------------------------------------------
-            // LINE THICKNESS
-            // ----------------------------------------------------
-
-            contentStream.setLineWidth(
-                    1.2f
-            );
-
-
-            // ----------------------------------------------------
-            // DRAW UNDERLINE
-            // ----------------------------------------------------
-
-            contentStream.moveTo(
-                    startX,
-                    underlineY
-            );
-
-
-            contentStream.lineTo(
-                    endX,
-                    underlineY
-            );
-
-
+            contentStream.moveTo(startX, underlineY);
+            contentStream.lineTo(endX, underlineY);
             contentStream.stroke();
         }
     }
-
 
     // ============================================================
     // SEARCH NORMALIZATION
     // ============================================================
 
-    private String normalizeForSearch(
-            String text
-    ) {
+    private String normalizeForSearch(String text) {
 
         if (text == null) {
             return "";
         }
 
+        StringBuilder result = new StringBuilder();
 
-        StringBuilder result =
-                new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
 
-
-        for (
-                int i = 0;
-                i < text.length();
-                i++
-        ) {
-
-            char c =
-                    text.charAt(i);
-
-
-            /*
-             * Ignore spaces in the user's search.
-             *
-             * This means:
-             *
-             * "Download Resume"
-             *
-             * becomes:
-             *
-             * "downloadresume"
-             */
+            char c = text.charAt(i);
 
             if (Character.isWhitespace(c)) {
                 continue;
             }
 
-
-            result.append(
-                    Character.toLowerCase(c)
-            );
+            result.append(Character.toLowerCase(c));
         }
-
 
         return result.toString();
     }
-
 
     // ============================================================
     // TEXT POSITION EXTRACTOR
@@ -713,52 +435,31 @@ public class PdfWordHighlightService {
     private static class PositionExtractor
             extends PDFTextStripper {
 
-
-        private final List<TextPosition>
-                positions =
+        private final List<TextPosition> positions =
                 new ArrayList<>();
 
-
-        public PositionExtractor()
-                throws IOException {
-
+        public PositionExtractor() throws IOException {
             super();
-
-            setSortByPosition(
-                    true
-            );
+            setSortByPosition(true);
         }
-
 
         @Override
         protected void writeString(
                 String text,
-                List<TextPosition> textPositions
-        ) throws IOException {
-
+                List<TextPosition> textPositions)
+                throws IOException {
 
             if (textPositions != null) {
-
-                positions.addAll(
-                        textPositions
-                );
+                positions.addAll(textPositions);
             }
 
-
-            super.writeString(
-                    text,
-                    textPositions
-            );
+            super.writeString(text, textPositions);
         }
 
-
-        public List<TextPosition>
-        getPositions() {
-
+        public List<TextPosition> getPositions() {
             return positions;
         }
     }
-
 
     // ============================================================
     // TEXT MATCH
@@ -767,32 +468,20 @@ public class PdfWordHighlightService {
     private static class TextMatch {
 
         private final float x;
-
         private final float y;
-
         private final float width;
-
         private final float height;
-
 
         public TextMatch(
                 float x,
                 float y,
                 float width,
-                float height
-        ) {
+                float height) {
 
-            this.x =
-                    x;
-
-            this.y =
-                    y;
-
-            this.width =
-                    width;
-
-            this.height =
-                    height;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
         }
     }
 }
