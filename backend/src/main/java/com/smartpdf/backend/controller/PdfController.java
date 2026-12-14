@@ -874,35 +874,50 @@ public ResponseEntity<?> extractPages(
                 .body("Error extracting pages: " + e.getMessage());
     }
 }
+@PostMapping("/reorder/{id}")
+public ResponseEntity<?> reorderPages(
+        @PathVariable("id") Long id,
+        @RequestParam("pageOrder") String pageOrder,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-    @PostMapping("/reorder/{id}")
-    public ResponseEntity<?> reorderPages(
-            @PathVariable("id") Long id,
-            @RequestParam("pageOrder") String pageOrder,
-            @RequestParam("outputFileName") String outputFileName) {
+    try {
 
-        try {
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-            String result = pdfReorderService.reorderPages(
-                    id,
-                    pageOrder,
-                    outputFileName
-            );
-
-            return ResponseEntity.ok(result);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error reordering pages: "
-                                    + e.getMessage()
-                    );
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "error",
+                            "Guest session not found. Please refresh and try again."
+                    ));
         }
+
+        String fileName = pdfReorderService.reorderPages(
+                id,
+                guestId,
+                pageOrder,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(Map.of(
+                "message", "PDF pages reordered successfully!",
+                "fileName", fileName,
+                "downloadUrl", "/api/pdfs/download-file/" + fileName
+        ));
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(Map.of(
+                "error", "Error reordering pages: " + e.getMessage()
+        ));
     }
+}
+
     @PostMapping("/add-page-numbers/{id}")
     public ResponseEntity<?> addPageNumbers(
             @PathVariable("id") Long id,
