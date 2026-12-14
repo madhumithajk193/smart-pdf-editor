@@ -533,26 +533,56 @@ public ResponseEntity<String> deletePdf(
     }
 }
 
-    @PostMapping("/highlight/{id}")
-    public ResponseEntity<String> highlightArea(
-            @PathVariable Long id,
-            @RequestParam("pageNumber") int pageNumber,
-            @RequestParam("x") float x,
-            @RequestParam("y") float y,
-            @RequestParam("width") float width,
-            @RequestParam("height") float height,
-            @RequestParam("outputFileName") String outputFileName) {
+  
+@PostMapping("/highlight/{id}")
+public ResponseEntity<?> highlightArea(
+        @PathVariable Long id,
+        @RequestParam("pageNumber") int pageNumber,
+        @RequestParam("x") float x,
+        @RequestParam("y") float y,
+        @RequestParam("width") float width,
+        @RequestParam("height") float height,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
-            String savedPath = pdfHighlightService.highlightArea(
-                    id, pageNumber, x, y, width, height, outputFileName
-            );
-            return ResponseEntity.ok("Highlighted PDF saved at: " + savedPath);
-        } catch (IOException e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("Error highlighting PDF: " + e.getMessage());
+    try {
+
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
+
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Guest session not found."));
         }
+
+        String fileName = pdfHighlightService.highlightArea(
+                id,
+                guestId,
+                pageNumber,
+                x,
+                y,
+                width,
+                height,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(Map.of(
+                "message", "PDF highlighted successfully!",
+                "fileName", fileName,
+                "downloadUrl", "/api/pdfs/download-file/" + fileName
+        ));
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(Map.of(
+                "error", "Error highlighting PDF: " + e.getMessage()
+        ));
     }
+}
+
     @PostMapping("/highlight-word/{id}")
     public ResponseEntity<String> highlightWord(
             @PathVariable Long id,
