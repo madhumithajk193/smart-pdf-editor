@@ -583,20 +583,50 @@ public ResponseEntity<?> highlightArea(
     }
 }
 
-    @PostMapping("/highlight-word/{id}")
-    public ResponseEntity<String> highlightWord(
-            @PathVariable Long id,
-            @RequestParam("word") String word,
-            @RequestParam("outputFileName") String outputFileName) {
+@PostMapping("/highlight-word/{id}")
+public ResponseEntity<?> highlightWord(
+        @PathVariable Long id,
+        @RequestParam("word") String word,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-        try {
-            String savedPath = pdfWordHighlightService.highlightWord(id, word, outputFileName);
-            return ResponseEntity.ok("Word highlighted PDF saved at: " + savedPath);
-        } catch (IOException e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("Error highlighting word: " + e.getMessage());
+    try {
+
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
+
+        if (guestId == null || guestId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "error",
+                            "Guest session not found. Please refresh and try again."
+                    ));
         }
+
+        String fileName = pdfWordHighlightService.highlightWord(
+                id,
+                guestId,
+                word,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(Map.of(
+                "message", "Word highlighted successfully!",
+                "fileName", fileName,
+                "downloadUrl", "/api/pdfs/download-file/" + fileName
+        ));
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(Map.of(
+                "error", "Error highlighting word: " + e.getMessage()
+        ));
     }
+}
+
  
 @PostMapping("/merge")
 public ResponseEntity<String> mergePdfs(
