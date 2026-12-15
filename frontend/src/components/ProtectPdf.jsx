@@ -1,6 +1,12 @@
+
 import { useState } from "react";
 
-function ProtectPdf({ pdfList, onProtectSuccess }) {
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
+
+function ProtectPdf({ pdfList = [], onProtectSuccess }) {
 
     const [selectedPdf, setSelectedPdf] = useState("");
     const [password, setPassword] = useState("");
@@ -11,15 +17,18 @@ function ProtectPdf({ pdfList, onProtectSuccess }) {
     const [protectedFileName, setProtectedFileName] =
         useState("");
 
+    const [isProtecting, setIsProtecting] = useState(false);
+    const [isDownloading, setIsDownloading] = useState(false);
+
     const handleProtect = async () => {
 
         if (!selectedPdf) {
-            setMessage("Please select a PDF.");
+            setMessage("❌ Please select a PDF.");
             return;
         }
 
         if (!password.trim()) {
-            setMessage("Please enter a password.");
+            setMessage("❌ Please enter a password.");
             return;
         }
 
@@ -35,68 +44,124 @@ function ProtectPdf({ pdfList, onProtectSuccess }) {
 
         try {
 
+            setIsProtecting(true);
+            setProtectedFileName("");
+            setMessage("⏳ Protecting PDF...");
+
             const formData = new FormData();
 
             formData.append("password", password);
-
-            formData.append(
-                "outputFileName",
-                fileName
-            );
+            formData.append("outputFileName", fileName);
 
             const response = await fetch(
-                `http://localhost:8080/api/pdfs/protect/${selectedPdf}`,
+                `${API_BASE_URL}/api/pdfs/protect/${selectedPdf}`,
                 {
                     method: "POST",
-                    body: formData
+                    body: formData,
+                    credentials: "include"
                 }
             );
 
-            const result = await response.text();
+            const result = await response.json();
 
-            if (response.ok) {
-
-                setMessage(
-                    "PDF protected successfully!"
+            if (!response.ok) {
+                throw new Error(
+                    result.error || "PDF protection failed."
                 );
+            }
 
-                setProtectedFileName(fileName);
-
-                if (onProtectSuccess) {
-                    onProtectSuccess();
-                }
-
-            } else {
-
-                setMessage(
-                    "Error protecting PDF: " + result
+            if (!result.fileName) {
+                throw new Error(
+                    "Server did not return the protected filename."
                 );
+            }
 
-                setProtectedFileName("");
+            setProtectedFileName(result.fileName);
+
+            setMessage("✅ PDF protected successfully!");
+
+            if (onProtectSuccess) {
+                onProtectSuccess();
             }
 
         } catch (error) {
 
-            console.error(error);
+            console.error("Protect PDF error:", error);
 
             setMessage(
-                "Cannot connect to backend."
+                "❌ Error protecting PDF: " + error.message
             );
 
             setProtectedFileName("");
+
+        } finally {
+
+            setIsProtecting(false);
         }
     };
 
-    const handleDownload = () => {
+    const handleDownload = async () => {
 
         if (!protectedFileName) {
             return;
         }
 
-        window.open(
-            `http://localhost:8080/api/pdfs/download-merged/${encodeURIComponent(protectedFileName)}`,
-            "_blank"
-        );
+        try {
+
+            setIsDownloading(true);
+            setMessage("⏳ Downloading protected PDF...");
+
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(protectedFileName)}`,
+                {
+                    method: "GET",
+                    credentials: "include"
+                }
+            );
+
+            if (!response.ok) {
+
+                let errorMessage = "Download failed.";
+
+                try {
+                    const result = await response.json();
+                    errorMessage = result.error || errorMessage;
+                } catch {
+                    // Keep default error.
+                }
+
+                throw new Error(errorMessage);
+            }
+
+            const blob = await response.blob();
+
+            const downloadUrl = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = downloadUrl;
+            link.download = protectedFileName;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(downloadUrl);
+
+            setMessage("✅ Protected PDF downloaded successfully!");
+
+        } catch (error) {
+
+            console.error("Download error:", error);
+
+            setMessage(
+                "❌ Download failed: " + error.message
+            );
+
+        } finally {
+
+            setIsDownloading(false);
+        }
     };
 
     return (
@@ -115,25 +180,25 @@ function ProtectPdf({ pdfList, onProtectSuccess }) {
 
             <select
                 value={selectedPdf}
-                onChange={(e) =>
-                    setSelectedPdf(e.target.value)
-                }
+                onChange={(e) => setSelectedPdf(e.target.value)}
             >
 
                 <option value="">
                     Select PDF
                 </option>
 
-                {pdfList.map((pdf) => (
+                {Array.isArray(pdfList) &&
+                    pdfList.map((pdf) => (
 
-                    <option
-                        key={pdf.id}
-                        value={pdf.id}
-                    >
-                        {pdf.fileName}
-                    </option>
+                        <option
+                            key={pdf.id}
+                            value={pdf.id}
+                        >
+                            {pdf.fileName || pdf.file_name}
+                        </option>
 
-                ))}
+                    ))
+                }
 
             </select>
 
@@ -143,9 +208,7 @@ function ProtectPdf({ pdfList, onProtectSuccess }) {
             <input
                 type="password"
                 value={password}
-                onChange={(e) =>
-                    setPassword(e.target.value)
-                }
+                onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
             />
 
@@ -155,17 +218,21 @@ function ProtectPdf({ pdfList, onProtectSuccess }) {
             <input
                 type="text"
                 value={outputFileName}
-                onChange={(e) =>
-                    setOutputFileName(e.target.value)
-                }
+                onChange={(e) => setOutputFileName(e.target.value)}
                 placeholder="Output file name"
             />
 
             <br />
             <br />
 
-            <button onClick={handleProtect}>
-                🔐 Protect PDF
+            <button
+                type="button"
+                onClick={handleProtect}
+                disabled={isProtecting}
+            >
+                {isProtecting
+                    ? "⏳ Protecting..."
+                    : "🔐 Protect PDF"}
             </button>
 
             {message && (
@@ -180,8 +247,14 @@ function ProtectPdf({ pdfList, onProtectSuccess }) {
                         <b>{protectedFileName}</b> is ready.
                     </p>
 
-                    <button onClick={handleDownload}>
-                        ⬇ Download Protected PDF
+                    <button
+                        type="button"
+                        onClick={handleDownload}
+                        disabled={isDownloading}
+                    >
+                        {isDownloading
+                            ? "⏳ Downloading..."
+                            : "⬇ Download Protected PDF"}
                     </button>
 
                 </div>
