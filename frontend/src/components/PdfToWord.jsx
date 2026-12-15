@@ -1,4 +1,10 @@
+
 import { useState, useEffect } from "react";
+
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function PdfToWord({ pdfList = [] }) {
 
@@ -7,24 +13,26 @@ function PdfToWord({ pdfList = [] }) {
         useState("converted.docx");
 
     const [message, setMessage] = useState("");
-    const [downloadReady, setDownloadReady] =
-        useState(false);
+    const [downloadReady, setDownloadReady] = useState(false);
+    const [generatedFileName, setGeneratedFileName] = useState("");
 
     useEffect(() => {
+
         if (pdfList.length > 0 && !selectedPdf) {
             setSelectedPdf(String(pdfList[0].id));
         }
+
     }, [pdfList, selectedPdf]);
 
     const handleConvert = async () => {
 
         if (!selectedPdf) {
-            setMessage("❌ Please select a PDF");
+            setMessage("❌ Please select a PDF.");
             return;
         }
 
         if (!outputFileName.trim()) {
-            setMessage("❌ Please enter an output file name");
+            setMessage("❌ Please enter an output file name.");
             return;
         }
 
@@ -32,48 +40,113 @@ function PdfToWord({ pdfList = [] }) {
 
             setMessage("⏳ Converting PDF to Word...");
             setDownloadReady(false);
+            setGeneratedFileName("");
+
+            const params = new URLSearchParams();
+
+            params.append(
+                "outputFileName",
+                outputFileName.trim()
+            );
 
             const response = await fetch(
-                `http://localhost:8080/api/pdfs/pdf-to-word/${selectedPdf}?outputFileName=${encodeURIComponent(
-                    outputFileName.trim()
-                )}`,
+                `${API_BASE_URL}/api/pdfs/pdf-to-word/${selectedPdf}?${params.toString()}`,
                 {
-                    method: "POST"
+                    method: "POST",
+                    credentials: "include"
                 }
             );
 
+            const result = await response.json();
+
             if (!response.ok) {
-
-                const errorText = await response.text();
-
                 throw new Error(
-                    errorText || "Conversion failed"
+                    result.error || "Conversion failed."
                 );
             }
 
-            const result = await response.text();
+            if (!result.fileName) {
+                throw new Error(
+                    "The server did not return the Word filename."
+                );
+            }
 
-            console.log("Backend response:", result);
+            setGeneratedFileName(result.fileName);
+            setDownloadReady(true);
 
             setMessage(
                 "✅ PDF converted to Word successfully!"
             );
 
-            setDownloadReady(true);
-
         } catch (error) {
 
-            console.error(
-                "PDF to Word error:",
-                error
-            );
+            console.error("PDF to Word error:", error);
 
             setMessage(
-                "❌ Conversion failed: " +
-                error.message
+                "❌ Conversion failed: " + error.message
             );
 
             setDownloadReady(false);
+        }
+    };
+
+    const handleDownload = async () => {
+
+        if (!generatedFileName) {
+            setMessage("❌ No converted Word file is available.");
+            return;
+        }
+
+        try {
+
+            setMessage("⏳ Downloading Word document...");
+
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/download-word/${encodeURIComponent(generatedFileName)}`,
+                {
+                    method: "GET",
+                    credentials: "include"
+                }
+            );
+
+            if (!response.ok) {
+
+                let errorMessage = "Word download failed.";
+
+                try {
+                    const result = await response.json();
+                    errorMessage = result.error || errorMessage;
+                } catch {
+                    // Keep the default error message.
+                }
+
+                throw new Error(errorMessage);
+            }
+
+            const blob = await response.blob();
+
+            const downloadUrl = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = downloadUrl;
+            link.download = generatedFileName;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(downloadUrl);
+
+            setMessage("✅ Word document downloaded successfully!");
+
+        } catch (error) {
+
+            console.error("Word download error:", error);
+
+            setMessage(
+                "❌ Download failed: " + error.message
+            );
         }
     };
 
@@ -87,19 +160,13 @@ function PdfToWord({ pdfList = [] }) {
                 Word document.
             </p>
 
-            {/* PDF SELECT */}
-
             <div className="formGroup">
 
-                <label>
-                    📄 Select PDF
-                </label>
+                <label>📄 Select PDF</label>
 
                 <select
                     value={selectedPdf}
-                    onChange={(e) =>
-                        setSelectedPdf(e.target.value)
-                    }
+                    onChange={(e) => setSelectedPdf(e.target.value)}
                 >
 
                     <option value="">
@@ -123,26 +190,18 @@ function PdfToWord({ pdfList = [] }) {
 
             </div>
 
-            {/* OUTPUT FILE NAME */}
-
             <div className="formGroup">
 
-                <label>
-                    📝 Output File Name
-                </label>
+                <label>📝 Output File Name</label>
 
                 <input
                     type="text"
                     value={outputFileName}
-                    onChange={(e) =>
-                        setOutputFileName(e.target.value)
-                    }
+                    onChange={(e) => setOutputFileName(e.target.value)}
                     placeholder="converted.docx"
                 />
 
             </div>
-
-            {/* CONVERT */}
 
             <button
                 type="button"
@@ -152,8 +211,6 @@ function PdfToWord({ pdfList = [] }) {
                 📄 Convert to Word
             </button>
 
-            {/* MESSAGE */}
-
             {message && (
 
                 <div className="successMessage">
@@ -162,23 +219,15 @@ function PdfToWord({ pdfList = [] }) {
 
                     {downloadReady && (
 
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
+                        <div style={{ marginTop: "15px" }}>
 
-                            <a
-                                href={
-                                    `http://localhost:8080/api/pdfs/download-word/${encodeURIComponent(
-                                        outputFileName.trim()
-                                    )}`
-                                }
-                                download
+                            <button
+                                type="button"
                                 className="downloadButton"
+                                onClick={handleDownload}
                             >
                                 ⬇️ Download Word
-                            </a>
+                            </button>
 
                         </div>
 
