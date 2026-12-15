@@ -1,10 +1,19 @@
+
 import { useState } from "react";
+
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smart-pdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
 function ExcelToPdf({ onConversionSuccess }) {
 
     const [file, setFile] = useState(null);
     const [message, setMessage] = useState("");
-    const [downloadUrl, setDownloadUrl] = useState("");
+    const [generatedFileName, setGeneratedFileName] = useState("");
+
+    const [isConverting, setIsConverting] = useState(false);
+    const [isDownloading, setIsDownloading] = useState(false);
 
     const handleFileChange = (event) => {
 
@@ -15,172 +24,152 @@ function ExcelToPdf({ onConversionSuccess }) {
             return;
         }
 
-        const fileName =
-            selectedFile.name.toLowerCase();
+        const fileName = selectedFile.name.toLowerCase();
 
         if (!fileName.endsWith(".xlsx")) {
 
-            setMessage(
-                "Please select an Excel .xlsx file"
-            );
-
+            setMessage("❌ Please select an Excel .xlsx file.");
             setFile(null);
+            setGeneratedFileName("");
+
             return;
         }
 
         setFile(selectedFile);
         setMessage("");
-        setDownloadUrl("");
+        setGeneratedFileName("");
     };
-
 
     const handleConvert = async () => {
 
         if (!file) {
-
-            setMessage(
-                "Please select an Excel file first."
-            );
-
+            setMessage("❌ Please select an Excel file first.");
             return;
         }
 
         try {
 
-            setMessage("Uploading Excel file...");
-            setDownloadUrl("");
+            setIsConverting(true);
+            setGeneratedFileName("");
+            setMessage("⏳ Converting Excel to PDF...");
 
+            const formData = new FormData();
 
-            // =========================================
-            // 1. UPLOAD EXCEL FILE
-            // =========================================
-
-            const formData =
-                new FormData();
-
-            formData.append(
-                "file",
-                file
-            );
-
-
-            const uploadResponse =
-                await fetch(
-                    "http://localhost:8080/api/pdfs/upload",
-                    {
-                        method: "POST",
-                        body: formData
-                    }
-                );
-
-
-            if (!uploadResponse.ok) {
-
-                const error =
-                    await uploadResponse.text();
-
-                throw new Error(error);
-            }
-
-
-            setMessage(
-                "Excel uploaded. Converting..."
-            );
-
-
-            // =========================================
-            // 2. CONVERT EXCEL TO PDF
-            // =========================================
+            formData.append("file", file);
 
             const outputFileName =
-                file.name
-                    .replace(/\.[^/.]+$/, "")
-                + ".pdf";
+                file.name.replace(/\.[^/.]+$/, "") + ".pdf";
 
+            formData.append("outputFileName", outputFileName);
 
-            const convertUrl =
-                "http://localhost:8080/api/pdfs/excel-to-pdf"
-                + "?inputFileName="
-                + encodeURIComponent(file.name)
-                + "&outputFileName="
-                + encodeURIComponent(outputFileName);
-
-
-            const convertResponse =
-                await fetch(
-                    convertUrl,
-                    {
-                        method: "POST"
-                    }
-                );
-
-
-            if (!convertResponse.ok) {
-
-                const error =
-                    await convertResponse.text();
-
-                throw new Error(error);
-            }
-
-
-            const outputPath =
-                await convertResponse.text();
-
-
-            // =========================================
-            // 3. GET GENERATED FILE NAME
-            // =========================================
-
-            const generatedFileName =
-                outputPath
-                    .split(/[\\/]/)
-                    .pop();
-
-
-            // =========================================
-            // 4. CREATE DOWNLOAD URL
-            // =========================================
-
-            const url =
-                "http://localhost:8080/api/pdfs/download-excel-pdf/"
-                + encodeURIComponent(
-                    generatedFileName
-                );
-
-
-            setDownloadUrl(url);
-
-
-            setMessage(
-                "Excel converted to PDF successfully!"
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/excel-to-pdf`,
+                {
+                    method: "POST",
+                    body: formData,
+                    credentials: "include"
+                }
             );
 
+            const result = await response.json();
 
-            // =========================================
-            // 5. REFRESH PDF LIST
-            // =========================================
+            if (!response.ok) {
+                throw new Error(
+                    result.error || "Excel conversion failed."
+                );
+            }
+
+            if (!result.fileName) {
+                throw new Error(
+                    "Server did not return the generated PDF filename."
+                );
+            }
+
+            setGeneratedFileName(result.fileName);
+
+            setMessage("✅ Excel converted to PDF successfully!");
 
             if (onConversionSuccess) {
-
                 onConversionSuccess();
             }
 
-
         } catch (error) {
 
-            console.error(
-                "Excel to PDF error:",
-                error
-            );
+            console.error("Excel to PDF error:", error);
 
             setMessage(
-                "Conversion failed: " +
-                error.message
+                "❌ Conversion failed: " + error.message
             );
+
+        } finally {
+
+            setIsConverting(false);
         }
     };
 
+    const handleDownload = async () => {
+
+        if (!generatedFileName) {
+            return;
+        }
+
+        try {
+
+            setIsDownloading(true);
+            setMessage("⏳ Downloading PDF...");
+
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(generatedFileName)}`,
+                {
+                    method: "GET",
+                    credentials: "include"
+                }
+            );
+
+            if (!response.ok) {
+
+                let errorMessage = "PDF download failed.";
+
+                try {
+                    const result = await response.json();
+                    errorMessage = result.error || errorMessage;
+                } catch {
+                    // Keep default error.
+                }
+
+                throw new Error(errorMessage);
+            }
+
+            const blob = await response.blob();
+
+            const url = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+
+            link.href = url;
+            link.download = generatedFileName;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(url);
+
+            setMessage("✅ PDF downloaded successfully!");
+
+        } catch (error) {
+
+            console.error("Excel PDF download error:", error);
+
+            setMessage(
+                "❌ Download failed: " + error.message
+            );
+
+        } finally {
+
+            setIsDownloading(false);
+        }
+    };
 
     return (
 
@@ -192,22 +181,16 @@ function ExcelToPdf({ onConversionSuccess }) {
                     📊
                 </div>
 
-                <h2>
-                    Excel to PDF
-                </h2>
+                <h2>Excel to PDF</h2>
 
                 <p className="uploadDescription">
                     Convert your Excel spreadsheet
                     into a PDF document.
                 </p>
 
-
                 <div className="uploadArea">
 
-                    <p>
-                        Select an Excel file
-                    </p>
-
+                    <p>Select an Excel file</p>
 
                     <input
                         type="file"
@@ -215,46 +198,47 @@ function ExcelToPdf({ onConversionSuccess }) {
                         onChange={handleFileChange}
                     />
 
-
                     {file && (
-
                         <p>
-                            Selected file:{" "}
-                            <b>
-                                {file.name}
-                            </b>
+                            Selected file: <b>{file.name}</b>
                         </p>
-
                     )}
-
 
                     <button
+                        type="button"
                         className="uploadButton"
                         onClick={handleConvert}
+                        disabled={isConverting}
                     >
-                        📄 Convert to PDF
+                        {isConverting
+                            ? "⏳ Converting..."
+                            : "📄 Convert to PDF"}
                     </button>
 
-
                     {message && (
-
-                        <p>
-                            {message}
-                        </p>
-
+                        <p>{message}</p>
                     )}
 
+                    {generatedFileName && (
 
-                    {downloadUrl && (
+                        <div style={{ marginTop: "15px" }}>
 
-                        <a
-                            href={downloadUrl}
-                            download
-                            className="uploadButton"
-                        >
-                            ⬇️ Download PDF
-                        </a>
+                            <p>
+                                <b>{generatedFileName}</b> is ready.
+                            </p>
 
+                            <button
+                                type="button"
+                                className="uploadButton"
+                                onClick={handleDownload}
+                                disabled={isDownloading}
+                            >
+                                {isDownloading
+                                    ? "⏳ Downloading..."
+                                    : "⬇️ Download PDF"}
+                            </button>
+
+                        </div>
                     )}
 
                 </div>
@@ -262,7 +246,6 @@ function ExcelToPdf({ onConversionSuccess }) {
             </div>
 
         </div>
-
     );
 }
 
