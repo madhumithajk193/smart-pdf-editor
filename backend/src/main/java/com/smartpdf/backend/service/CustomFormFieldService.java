@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.CustomFormField;
@@ -5,20 +6,96 @@ import com.smartpdf.backend.entity.PdfFile;
 import com.smartpdf.backend.repository.CustomFormFieldRepository;
 import com.smartpdf.backend.repository.PdfRepository;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 public class CustomFormFieldService {
 
-    @Autowired
-    private CustomFormFieldRepository fieldRepository;
+    private final CustomFormFieldRepository fieldRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    public CustomFormFieldService(
+            CustomFormFieldRepository fieldRepository,
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService
+    ) {
+        this.fieldRepository = fieldRepository;
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
+    // =========================================================
+    // FIND PDF BELONGING TO GUEST
+    // =========================================================
+
+    private PdfFile getGuestPdf(Long pdfId, String guestId) {
+
+        if (pdfId == null) {
+            throw new IllegalArgumentException("PDF ID is required");
+        }
+
+        if (guestId == null || guestId.isBlank()) {
+            throw new IllegalArgumentException("Guest ID is required");
+        }
+
+        return pdfRepository.findByIdAndGuestId(pdfId, guestId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "PDF not found or access denied"
+                        )
+                );
+    }
+
+    // =========================================================
+    // VERIFY FORM FIELD OWNERSHIP
+    // =========================================================
+
+    private CustomFormField getGuestField(
+            Long fieldId,
+            String guestId
+    ) {
+
+        if (fieldId == null) {
+            throw new IllegalArgumentException(
+                    "Form field ID is required"
+            );
+        }
+
+        if (guestId == null || guestId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Guest ID is required"
+            );
+        }
+
+        CustomFormField field = fieldRepository.findById(fieldId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Form field not found: " + fieldId
+                        )
+                );
+
+        PdfFile pdfFile = field.getPdfFile();
+
+        if (pdfFile == null ||
+                !Objects.equals(pdfFile.getGuestId(), guestId)) {
+
+            throw new IllegalArgumentException(
+                    "Form field not found or access denied"
+            );
+        }
+
+        return field;
+    }
 
     // =========================================================
     // CREATE FORM FIELD
@@ -26,6 +103,7 @@ public class CustomFormFieldService {
 
     public CustomFormField createField(
             Long pdfId,
+            String guestId,
             String fieldName,
             String fieldType,
             Integer pageNumber,
@@ -33,17 +111,10 @@ public class CustomFormFieldService {
             Float y,
             Float width,
             Float height
-    ) {
+    ) throws IOException {
 
-        // Find PDF
-        PdfFile pdfFile = pdfRepository.findById(pdfId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "PDF not found with ID: " + pdfId
-                        )
-                );
+        PdfFile pdfFile = getGuestPdf(pdfId, guestId);
 
-        // Validation
         if (fieldName == null || fieldName.isBlank()) {
             throw new IllegalArgumentException(
                     "Field name cannot be empty"
@@ -56,7 +127,7 @@ public class CustomFormFieldService {
             );
         }
 
-        fieldType = fieldType.toUpperCase();
+        fieldType = fieldType.trim().toUpperCase();
 
         if (!fieldType.equals("TEXT") &&
                 !fieldType.equals("CHECKBOX")) {
@@ -80,26 +151,39 @@ public class CustomFormFieldService {
             );
         }
 
-        if (width <= 0 || height <= 0) {
+        if (x < 0 || y < 0 || width <= 0 || height <= 0) {
             throw new IllegalArgumentException(
-                    "Field width and height must be greater than 0"
+                    "Invalid field position or dimensions"
             );
         }
 
-        // Make sure requested page exists
+        // Download original PDF from Backblaze B2.
+        Path inputPath = null;
+
         try {
-            org.apache.pdfbox.Loader.loadPDF(
-                    new java.io.File(pdfFile.getFilePath())
-            ).close();
-        } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Unable to read PDF: " + e.getMessage()
+            inputPath = storageService.downloadFile(
+                    pdfFile.getFilePath()
             );
+
+            // Verify the PDF and requested page number.
+            try (PDDocument document =
+                         Loader.loadPDF(inputPath.toFile())) {
+
+                if (pageNumber > document.getNumberOfPages()) {
+                    throw new IllegalArgumentException(
+                            "Page number exceeds the PDF page count"
+                    );
+                }
+            }
+
+        } finally {
+            if (inputPath != null) {
+                Files.deleteIfExists(inputPath);
+            }
         }
 
-        // Create field
-        CustomFormField field =
-                new CustomFormField();
+        // Create and save form field.
+        CustomFormField field = new CustomFormField();
 
         field.setPdfFile(pdfFile);
         field.setFieldName(fieldName.trim());
@@ -110,7 +194,6 @@ public class CustomFormFieldService {
         field.setWidth(width);
         field.setHeight(height);
 
-        // Default value
         if (fieldType.equals("CHECKBOX")) {
             field.setFieldValue("false");
         } else {
@@ -120,70 +203,56 @@ public class CustomFormFieldService {
         return fieldRepository.save(field);
     }
 
-
     // =========================================================
     // GET ALL FIELDS FOR PDF
     // =========================================================
 
-    public List<CustomFormField> getFields(Long pdfId) {
+    public List<CustomFormField> getFields(
+            Long pdfId,
+            String guestId
+    ) {
 
-        // Check PDF exists
-        if (!pdfRepository.existsById(pdfId)) {
-            throw new IllegalArgumentException(
-                    "PDF not found with ID: " + pdfId
-            );
-        }
+        getGuestPdf(pdfId, guestId);
 
         return fieldRepository.findByPdfFileId(pdfId);
     }
-
 
     // =========================================================
     // GET FIELD BY ID
     // =========================================================
 
-    public CustomFormField getField(Long fieldId) {
+    public CustomFormField getField(
+            Long fieldId,
+            String guestId
+    ) {
 
-        return fieldRepository.findById(fieldId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException(
-                                "Form field not found with ID: "
-                                        + fieldId
-                        )
-                );
+        return getGuestField(fieldId, guestId);
     }
-
 
     // =========================================================
     // DELETE FIELD
     // =========================================================
 
-    public void deleteField(Long fieldId) {
+    public void deleteField(
+            Long fieldId,
+            String guestId
+    ) {
 
-        if (!fieldRepository.existsById(fieldId)) {
+        CustomFormField field = getGuestField(fieldId, guestId);
 
-            throw new IllegalArgumentException(
-                    "Form field not found with ID: "
-                            + fieldId
-            );
-        }
-
-        fieldRepository.deleteById(fieldId);
+        fieldRepository.delete(field);
     }
-
 
     // =========================================================
     // DELETE ALL FIELDS FOR PDF
     // =========================================================
 
-    public void deleteFieldsForPdf(Long pdfId) {
+    public void deleteFieldsForPdf(
+            Long pdfId,
+            String guestId
+    ) {
 
-        if (!pdfRepository.existsById(pdfId)) {
-
-            throw new IllegalArgumentException(
-                    "PDF not found with ID: " + pdfId
-            );
-        }
+        getGuestPdf(pdfId, guestId);
 
         fieldRepository.deleteByPdfFileId(pdfId);
     }
