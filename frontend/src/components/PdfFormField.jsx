@@ -1,311 +1,151 @@
+
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:8080";
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smartpdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
 
-function PdfFormField({
-                          pdfList = [],
-                          onSuccess,
-                          onBackHome
-                      }) {
-
-    // =====================================================
-    // STATE
-    // =====================================================
+export default function PdfFormField({ onConversionSuccess }) {
 
     const [selectedPdf, setSelectedPdf] = useState("");
+    const [fieldName, setFieldName] = useState("");
+    const [fieldType, setFieldType] = useState("TEXT");
 
-    const [fieldName, setFieldName] =
-        useState("Employee Name");
+    const [pageNumber, setPageNumber] = useState(1);
+    const [x, setX] = useState(50);
+    const [y, setY] = useState(100);
+    const [width, setWidth] = useState(150);
+    const [height, setHeight] = useState(25);
 
-    const [fieldType, setFieldType] =
-        useState("TEXT");
-
-    const [pageNumber, setPageNumber] =
-        useState(1);
-
-    const [x, setX] =
-        useState(100);
-
-    const [y, setY] =
-        useState(150);
-
-    const [width, setWidth] =
-        useState(200);
-
-    const [height, setHeight] =
-        useState(30);
-
-    const [fieldValue, setFieldValue] =
-        useState("");
-
+    const [fieldValue, setFieldValue] = useState("");
     const [outputFileName, setOutputFileName] =
         useState("filled-form.pdf");
 
-    const [loading, setLoading] =
-        useState(false);
+    const [signatureImage, setSignatureImage] = useState("");
+    const [signatureFileName, setSignatureFileName] = useState("");
 
-    const [message, setMessage] =
-        useState("");
+    const [createdField, setCreatedField] = useState(null);
+    const [resultFileName, setResultFileName] = useState("");
 
-    const [error, setError] =
-        useState("");
-
-    const [createdField, setCreatedField] =
-        useState(null);
-
-    const [resultFileName, setResultFileName] =
-        useState("");
+    const [loading, setLoading] = useState(false);
+    const [message, setMessage] = useState("");
+    const [error, setError] = useState("");
 
     // =====================================================
-    // SIGNATURE STATE
+    // API RESPONSE HANDLER
     // =====================================================
 
-    const [signatureImage, setSignatureImage] =
-        useState(null);
+    const getResponseData = async (response) => {
+        const data = await response.json().catch(() => ({}));
 
-    const [signatureFileName, setSignatureFileName] =
-        useState("");
+        if (!response.ok) {
+            throw new Error(
+                data.message || `Request failed (${response.status})`
+            );
+        }
+
+        return data;
+    };
 
     // =====================================================
     // SIGNATURE UPLOAD
     // =====================================================
 
-    const handleSignatureUpload = (e) => {
+    const handleSignatureUpload = (event) => {
 
-        const file =
-            e.target.files?.[0];
+        const file = event.target.files?.[0];
 
-        if (!file) {
-            return;
-        }
+        if (!file) return;
 
-        // Check image
         if (!file.type.startsWith("image/")) {
-
-            setError(
-                "Please upload a signature image."
-            );
-
-            setSignatureImage(null);
-            setSignatureFileName("");
-
+            setError("Please select a valid signature image.");
             return;
         }
 
-        setError("");
-
-        setSignatureFileName(
-            file.name
-        );
-
-        const reader =
-            new FileReader();
+        const reader = new FileReader();
 
         reader.onload = () => {
-
-            setSignatureImage(
-                reader.result
-            );
-
+            setSignatureImage(reader.result);
+            setSignatureFileName(file.name);
+            setError("");
+            setMessage("Signature image uploaded successfully.");
         };
 
         reader.onerror = () => {
-
-            setError(
-                "Unable to read signature image."
-            );
-
+            setError("Unable to read signature image.");
         };
 
         reader.readAsDataURL(file);
     };
 
-    // =====================================================
-    // REMOVE SIGNATURE
-    // =====================================================
-
-    const handleRemoveSignature = () => {
-
-        setSignatureImage(null);
+    const removeSignature = () => {
+        setSignatureImage("");
         setSignatureFileName("");
-
     };
 
     // =====================================================
     // CREATE FORM FIELD
     // =====================================================
 
-    const handleCreateField = async () => {
+    const handleCreateField = async (event) => {
 
-        setMessage("");
+        event.preventDefault();
+
         setError("");
+        setMessage("");
         setCreatedField(null);
-
-        // -------------------------------------------------
-        // VALIDATION
-        // -------------------------------------------------
+        setResultFileName("");
 
         if (!selectedPdf) {
-
-            setError(
-                "Please select a PDF."
-            );
-
+            setError("Please enter a PDF ID.");
             return;
         }
 
         if (!fieldName.trim()) {
-
-            setError(
-                "Please enter a field name."
-            );
-
+            setError("Please enter a field name.");
             return;
         }
 
-        if (!fieldValue.trim()) {
-
-            setError(
-                "Please enter a field value."
-            );
-
+        if (pageNumber < 1) {
+            setError("Page number must be greater than zero.");
             return;
         }
 
-        if (Number(pageNumber) < 1) {
-
-            setError(
-                "Page number must be at least 1."
-            );
-
-            return;
-        }
-
-        if (Number(width) <= 0 ||
-            Number(height) <= 0) {
-
-            setError(
-                "Width and height must be greater than 0."
-            );
-
-            return;
-        }
+        const params = new URLSearchParams({
+            fieldName: fieldName.trim(),
+            fieldType,
+            pageNumber: String(pageNumber),
+            x: String(x),
+            y: String(y),
+            width: String(width),
+            height: String(height)
+        });
 
         setLoading(true);
 
         try {
 
-            // -------------------------------------------------
-            // PARAMETERS
-            // -------------------------------------------------
-
-            const params =
-                new URLSearchParams();
-
-            params.append(
-                "fieldName",
-                fieldName.trim()
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/form-fields/${selectedPdf}?${params}`,
+                {
+                    method: "POST",
+                    credentials: "include"
+                }
             );
 
-            params.append(
-                "fieldType",
-                fieldType
-            );
+            const data = await getResponseData(response);
 
-            params.append(
-                "pageNumber",
-                Number(pageNumber)
-            );
-
-            params.append(
-                "x",
-                Number(x)
-            );
-
-            params.append(
-                "y",
-                Number(y)
-            );
-
-            params.append(
-                "width",
-                Number(width)
-            );
-
-            params.append(
-                "height",
-                Number(height)
-            );
-
-            const url =
-                `${API_BASE_URL}/api/pdfs/form-fields/${selectedPdf}?${params.toString()}`;
-
-            console.log(
-                "Create Form Field URL:",
-                url
-            );
-
-            const response =
-                await fetch(url, {
-                    method: "POST"
-                });
-
-            const text =
-                await response.text();
-
-            console.log(
-                "Create field response:",
-                text
-            );
-
-            let result = null;
-
-            try {
-
-                result =
-                    JSON.parse(text);
-
-            } catch {
-
-                result = null;
-
-            }
-
-            if (!response.ok) {
-
-                throw new Error(
-                    result?.message ||
-                    result?.error ||
-                    text ||
-                    "Failed to create form field."
-                );
-
-            }
-
-            setCreatedField(
-                result
-            );
-
-            setMessage(
-                "Form field created successfully!"
-            );
+            setCreatedField(data);
+            setMessage("Form field created successfully.");
 
         } catch (err) {
 
-            console.error(
-                "Create form field error:",
-                err
-            );
-
-            setError(
-                err.message ||
-                "Failed to create form field."
-            );
+            setError(err.message || "Unable to create form field.");
 
         } finally {
 
             setLoading(false);
-
         }
     };
 
@@ -313,303 +153,138 @@ function PdfFormField({
     // FILL PDF
     // =====================================================
 
-    const handleFillPdf = async () => {
+    const handleFillPdf = async (event) => {
 
-        setMessage("");
+        event.preventDefault();
+
         setError("");
+        setMessage("");
         setResultFileName("");
 
-        // -------------------------------------------------
-        // VALIDATION
-        // -------------------------------------------------
-
         if (!selectedPdf) {
-
-            setError(
-                "Please select a PDF."
-            );
-
+            setError("Please enter a PDF ID.");
             return;
         }
 
-        if (!fieldValue.trim()) {
-
+        if (!createdField && !signatureImage) {
             setError(
-                "Please enter the employee name/value."
+                "Create a form field or upload a signature before filling."
             );
-
             return;
         }
 
-        if (!outputFileName.trim()) {
-
-            setError(
-                "Please enter an output file name."
-            );
-
+        if (createdField && !fieldValue.trim() && !signatureImage) {
+            setError("Please enter a value for your form field.");
             return;
         }
+
+        const finalOutputFileName =
+            outputFileName.trim() || "filled-form.pdf";
+
+        const requestData = {
+            fields: createdField
+                ? [{
+                    ...createdField,
+                    fieldValue: fieldValue
+                }]
+                : [],
+            signatureImage: signatureImage || null,
+            outputFileName: finalOutputFileName
+        };
 
         setLoading(true);
 
         try {
 
-            // =================================================
-            // CREATE FIELD OBJECT
-            // =================================================
-
-            const field = {
-
-                id:
-                    createdField?.id || 0,
-
-                fieldName:
-                    fieldName.trim(),
-
-                fieldType:
-                fieldType,
-
-                pageNumber:
-                    Number(pageNumber),
-
-                x:
-                    Number(x),
-
-                y:
-                    Number(y),
-
-                width:
-                    Number(width),
-
-                height:
-                    Number(height),
-
-                fieldValue:
-                    fieldValue.trim()
-            };
-
-            console.log(
-                "Field being sent:",
-                field
-            );
-
-            // =================================================
-            // OUTPUT FILE
-            // =================================================
-
-            let finalOutputFileName =
-                outputFileName.trim();
-
-            if (
-                !finalOutputFileName
-                    .toLowerCase()
-                    .endsWith(".pdf")
-            ) {
-
-                finalOutputFileName +=
-                    ".pdf";
-
-            }
-
-            // =================================================
-            // REQUEST DATA
-            //
-            // The backend must support:
-            // {
-            //   fields: [...],
-            //   signatureImage: "data:image/..."
-            // }
-            // =================================================
-
-            const requestData = {
-
-                fields: [
-                    field
-                ],
-
-                signatureImage:
-                    signatureImage || null
-
-            };
-
-            console.log(
-                "Fill PDF request:",
-                requestData
-            );
-
-            // =================================================
-            // URL
-            // =================================================
-
-            const url =
-                `${API_BASE_URL}/api/pdfs/form-fields/fill/${selectedPdf}?outputFileName=${encodeURIComponent(
-                    finalOutputFileName
-                )}`;
-
-            console.log(
-                "Fill PDF URL:",
-                url
-            );
-
-            // =================================================
-            // SEND REQUEST
-            // =================================================
-
-            const response =
-                await fetch(url, {
-
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/form-fields/fill/${selectedPdf}`,
+                {
                     method: "POST",
-
+                    credentials: "include",
                     headers: {
-
-                        "Content-Type":
-                            "application/json"
-
+                        "Content-Type": "application/json"
                     },
-
-                    body:
-                        JSON.stringify(
-                            requestData
-                        )
-
-                });
-
-            const text =
-                await response.text();
-
-            console.log(
-                "Fill PDF response:",
-                text
+                    body: JSON.stringify(requestData)
+                }
             );
 
-            let result = null;
+            const data = await getResponseData(response);
 
-            try {
-
-                result =
-                    JSON.parse(text);
-
-            } catch {
-
-                result = null;
-
-            }
-
-            if (!response.ok) {
-
-                throw new Error(
-                    result?.message ||
-                    result?.error ||
-                    text ||
-                    "PDF filling failed."
-                );
-
-            }
-
-            // =================================================
-            // SUCCESS
-            // =================================================
-
-            const generatedFileName =
-                result?.fileName ||
-                finalOutputFileName;
-
-            setResultFileName(
-                generatedFileName
-            );
-
+            setResultFileName(data.fileName);
             setMessage(
-                result?.message ||
-                "PDF filled successfully!"
+                data.message || "PDF filled successfully."
             );
 
-            console.log(
-                "Generated PDF:",
-                generatedFileName
-            );
-
-            if (onSuccess) {
-
-                onSuccess();
-
+            if (onConversionSuccess) {
+                onConversionSuccess();
             }
 
         } catch (err) {
 
-            console.error(
-                "Fill PDF error:",
-                err
-            );
-
-            setError(
-                err.message ||
-                "PDF filling failed."
-            );
+            setError(err.message || "Unable to fill PDF.");
 
         } finally {
 
             setLoading(false);
-
         }
     };
 
     // =====================================================
-    // DOWNLOAD FILLED PDF
+    // DOWNLOAD GENERATED PDF
     // =====================================================
 
-    const handleDownload = () => {
+    const handleDownload = async () => {
 
         if (!resultFileName) {
-
-            setError(
-                "No generated PDF available."
-            );
-
+            setError("No generated PDF is available.");
             return;
         }
 
-        const downloadUrl =
-            `${API_BASE_URL}/api/pdfs/download-file/${encodeURIComponent(
-                resultFileName
-            )}`;
+        setLoading(true);
+        setError("");
 
-        console.log(
-            "Downloading:",
-            downloadUrl
-        );
+        try {
 
-        const link =
-            document.createElement("a");
+            const downloadUrl =
+                `${API_BASE_URL}/api/pdfs/download-file/` +
+                encodeURIComponent(resultFileName);
 
-        link.href =
-            downloadUrl;
+            const response = await fetch(downloadUrl, {
+                method: "GET",
+                credentials: "include"
+            });
 
-        link.download =
-            resultFileName;
+            if (!response.ok) {
+                throw new Error(
+                    "Unable to download PDF. Please try again."
+                );
+            }
 
-        document.body.appendChild(
-            link
-        );
+            const blob = await response.blob();
 
-        link.click();
+            const url = window.URL.createObjectURL(blob);
 
-        document.body.removeChild(
-            link
-        );
-    };
+            const link = document.createElement("a");
 
-    // =====================================================
-    // BACK HOME
-    // =====================================================
+            link.href = url;
+            link.download = resultFileName;
 
-    const handleBackHome = () => {
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
 
-        if (onBackHome) {
+            window.URL.revokeObjectURL(url);
 
-            onBackHome();
+            setMessage("PDF downloaded successfully.");
 
+        } catch (err) {
+
+            setError(err.message || "Download failed.");
+
+        } finally {
+
+            setLoading(false);
         }
-
     };
 
     // =====================================================
@@ -617,256 +292,131 @@ function PdfFormField({
     // =====================================================
 
     return (
+        <div className="max-w-3xl mx-auto p-6 bg-white rounded-xl shadow-lg">
 
-        <div className="featurePage">
+            <h2 className="text-2xl font-bold mb-2">
+                PDF Form Filler
+            </h2>
 
-            {/* =================================================
-                HEADER
-            ================================================= */}
+            <p className="text-gray-600 mb-6">
+                Add custom fields, fill PDF information, and add
+                your signature.
+            </p>
 
-            <div className="featureHeader">
+            {message && (
+                <div className="mb-4 p-3 rounded bg-green-100 text-green-800">
+                    {message}
+                </div>
+            )}
 
-                <h1>
-                    📝 PDF Form Filler
-                </h1>
+            {error && (
+                <div className="mb-4 p-3 rounded bg-red-100 text-red-700">
+                    {error}
+                </div>
+            )}
 
-                <p>
-                    Fill employee information and add a
-                    signature to your PDF form.
-                </p>
+            {/* PDF ID */}
 
+            <div className="mb-5">
+                <label className="block font-semibold mb-2">
+                    PDF ID
+                </label>
+
+                <input
+                    type="number"
+                    min="1"
+                    value={selectedPdf}
+                    onChange={(e) => {
+                        setSelectedPdf(e.target.value);
+                        setCreatedField(null);
+                        setResultFileName("");
+                    }}
+                    placeholder="Enter uploaded PDF ID"
+                    className="w-full border rounded-lg p-3"
+                />
             </div>
 
+            {/* CREATE FIELD */}
 
-            {/* =================================================
-                MAIN CARD
-            ================================================= */}
+            <form onSubmit={handleCreateField}>
 
-            <div className="featureCard">
+                <h3 className="text-lg font-bold mb-4">
+                    Create Custom Form Field
+                </h3>
 
-                <h2>
-                    Employee Form
-                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-                <p>
-                    Select your PDF and enter the employee
-                    information that should appear in the form.
-                </p>
+                    <div>
+                        <label className="block mb-1 font-medium">
+                            Field Name / PDF Label
+                        </label>
 
+                        <input
+                            value={fieldName}
+                            onChange={(e) => setFieldName(e.target.value)}
+                            placeholder="Employee Name"
+                            className="w-full border rounded-lg p-3"
+                            required
+                        />
+                    </div>
 
-                {/* =================================================
-                    SELECT PDF
-                ================================================= */}
+                    <div>
+                        <label className="block mb-1 font-medium">
+                            Field Type
+                        </label>
 
-                <div className="formGroup">
+                        <select
+                            value={fieldType}
+                            onChange={(e) => setFieldType(e.target.value)}
+                            className="w-full border rounded-lg p-3"
+                        >
+                            <option value="TEXT">Text</option>
+                            <option value="CHECKBOX">Checkbox</option>
+                        </select>
+                    </div>
 
-                    <label>
-                        📄 Select PDF
-                    </label>
+                    <div>
+                        <label className="block mb-1 font-medium">
+                            Page Number
+                        </label>
 
-                    <select
-                        value={selectedPdf}
-                        onChange={(e) => {
+                        <input
+                            type="number"
+                            min="1"
+                            value={pageNumber}
+                            onChange={(e) => setPageNumber(Number(e.target.value))}
+                            className="w-full border rounded-lg p-3"
+                        />
+                    </div>
 
-                            setSelectedPdf(
-                                e.target.value
-                            );
-
-                            setMessage("");
-                            setError("");
-                            setCreatedField(null);
-                            setResultFileName("");
-
-                        }}
-                    >
-
-                        <option value="">
-                            -- Select PDF --
-                        </option>
-
-                        {pdfList.map((pdf) => (
-
-                            <option
-                                key={pdf.id}
-                                value={pdf.id}
-                            >
-                                {pdf.fileName}
-                            </option>
-
-                        ))}
-
-                    </select>
-
-                </div>
-
-
-                {/* =================================================
-                    FIELD NAME
-                ================================================= */}
-
-                <div className="formGroup">
-
-                    <label>
-                        Field Name
-                    </label>
-
-                    <input
-                        type="text"
-                        value={fieldName}
-                        onChange={(e) =>
-                            setFieldName(
-                                e.target.value
-                            )
-                        }
-                        placeholder="Employee Name"
-                    />
-
-                </div>
-
-
-                {/* =================================================
-                    FIELD TYPE
-                ================================================= */}
-
-                <div className="formGroup">
-
-                    <label>
-                        Field Type
-                    </label>
-
-                    <select
-                        value={fieldType}
-                        onChange={(e) =>
-                            setFieldType(
-                                e.target.value
-                            )
-                        }
-                    >
-
-                        <option value="TEXT">
-                            Text
-                        </option>
-
-                        <option value="NUMBER">
-                            Number
-                        </option>
-
-                        <option value="DATE">
-                            Date
-                        </option>
-
-                        <option value="EMAIL">
-                            Email
-                        </option>
-
-                    </select>
-
-                </div>
-
-
-                {/* =================================================
-                    FIELD VALUE
-                ================================================= */}
-
-                <div className="formGroup">
-
-                    <label>
-                        👤 Employee Name / Field Value
-                    </label>
-
-                    <input
-                        type="text"
-                        value={fieldValue}
-                        onChange={(e) =>
-                            setFieldValue(
-                                e.target.value
-                            )
-                        }
-                        placeholder="Enter employee name"
-                    />
-
-                </div>
-
-
-                {/* =================================================
-                    PAGE NUMBER
-                ================================================= */}
-
-                <div className="formGroup">
-
-                    <label>
-                        Page Number
-                    </label>
-
-                    <input
-                        type="number"
-                        min="1"
-                        value={pageNumber}
-                        onChange={(e) =>
-                            setPageNumber(
-                                Number(e.target.value)
-                            )
-                        }
-                    />
-
-                </div>
-
-
-                {/* =================================================
-                    POSITION
-                ================================================= */}
-
-                <div className="formRow">
-
-                    <div className="formGroup">
-
-                        <label>
+                    <div>
+                        <label className="block mb-1 font-medium">
                             X Position
                         </label>
 
                         <input
                             type="number"
                             value={x}
-                            onChange={(e) =>
-                                setX(
-                                    Number(e.target.value)
-                                )
-                            }
+                            onChange={(e) => setX(Number(e.target.value))}
+                            className="w-full border rounded-lg p-3"
                         />
-
                     </div>
 
-
-                    <div className="formGroup">
-
-                        <label>
+                    <div>
+                        <label className="block mb-1 font-medium">
                             Y Position
                         </label>
 
                         <input
                             type="number"
                             value={y}
-                            onChange={(e) =>
-                                setY(
-                                    Number(e.target.value)
-                                )
-                            }
+                            onChange={(e) => setY(Number(e.target.value))}
+                            className="w-full border rounded-lg p-3"
                         />
-
                     </div>
 
-                </div>
-
-
-                {/* =================================================
-                    SIZE
-                ================================================= */}
-
-                <div className="formRow">
-
-                    <div className="formGroup">
-
-                        <label>
+                    <div>
+                        <label className="block mb-1 font-medium">
                             Width
                         </label>
 
@@ -874,19 +424,13 @@ function PdfFormField({
                             type="number"
                             min="1"
                             value={width}
-                            onChange={(e) =>
-                                setWidth(
-                                    Number(e.target.value)
-                                )
-                            }
+                            onChange={(e) => setWidth(Number(e.target.value))}
+                            className="w-full border rounded-lg p-3"
                         />
-
                     </div>
 
-
-                    <div className="formGroup">
-
-                        <label>
+                    <div>
+                        <label className="block mb-1 font-medium">
                             Height
                         </label>
 
@@ -894,312 +438,144 @@ function PdfFormField({
                             type="number"
                             min="1"
                             value={height}
-                            onChange={(e) =>
-                                setHeight(
-                                    Number(e.target.value)
-                                )
-                            }
+                            onChange={(e) => setHeight(Number(e.target.value))}
+                            className="w-full border rounded-lg p-3"
                         />
-
                     </div>
 
                 </div>
 
+                <button
+                    type="submit"
+                    disabled={loading}
+                    className="mt-5 w-full bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-lg disabled:opacity-50"
+                >
+                    {loading ? "Processing..." : "Create Form Field"}
+                </button>
 
-                {/* =================================================
-                    SIGNATURE
-                ================================================= */}
+            </form>
 
-                <div className="formGroup">
+            {/* FIELD VALUE */}
 
-                    <label>
-                        ✍️ Employee Signature
-                    </label>
+            {createdField && (
+                <div className="mt-6 p-4 border rounded-lg bg-gray-50">
 
-                    <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/jpg,image/webp"
-                        onChange={
-                            handleSignatureUpload
-                        }
-                    />
+                    <h3 className="font-bold mb-3">
+                        Enter Field Value
+                    </h3>
 
-                    <p
-                        style={{
-                            fontSize: "13px",
-                            marginTop: "6px",
-                            color: "#777"
-                        }}
-                    >
-                        Upload a PNG/JPG image of the
-                        employee signature.
+                    <p className="text-sm text-gray-600 mb-2">
+                        Created field: {createdField.fieldName}
                     </p>
 
-                </div>
-
-
-                {/* =================================================
-                    SIGNATURE PREVIEW
-                ================================================= */}
-
-                {signatureImage && (
-
-                    <div
-                        className="signaturePreview"
-                        style={{
-                            marginTop: "15px",
-                            padding: "15px",
-                            border: "1px solid #ddd",
-                            borderRadius: "10px",
-                            background: "#fafafa"
-                        }}
-                    >
-
-                        <strong>
-                            ✍️ Signature Preview
-                        </strong>
-
-                        <div
-                            style={{
-                                marginTop: "10px",
-                                background: "#fff",
-                                padding: "15px",
-                                borderRadius: "8px",
-                                display: "inline-block"
-                            }}
-                        >
-
-                            <img
-                                src={signatureImage}
-                                alt="Employee Signature"
-                                style={{
-                                    maxWidth: "300px",
-                                    maxHeight: "120px",
-                                    display: "block",
-                                    objectFit: "contain"
-                                }}
+                    {fieldType === "CHECKBOX" ? (
+                        <label className="flex items-center gap-2">
+                            <input
+                                type="checkbox"
+                                checked={fieldValue === "true"}
+                                onChange={(e) =>
+                                    setFieldValue(
+                                        e.target.checked ? "true" : "false"
+                                    )
+                                }
                             />
+                            Checked
+                        </label>
+                    ) : (
+                        <input
+                            type="text"
+                            value={fieldValue}
+                            onChange={(e) => setFieldValue(e.target.value)}
+                            placeholder="Enter field value"
+                            className="w-full border rounded-lg p-3"
+                        />
+                    )}
 
-                        </div>
+                </div>
+            )}
 
-                        {signatureFileName && (
+            {/* SIGNATURE */}
 
-                            <p
-                                style={{
-                                    fontSize: "13px",
-                                    marginTop: "8px"
-                                }}
-                            >
-                                📄 {signatureFileName}
-                            </p>
+            <div className="mt-6">
 
-                        )}
+                <h3 className="font-bold mb-3">
+                    Employee Signature
+                </h3>
+
+                <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={handleSignatureUpload}
+                    className="w-full border rounded-lg p-3"
+                />
+
+                {signatureFileName && (
+                    <div className="mt-3">
+
+                        <p className="text-sm text-gray-600">
+                            {signatureFileName}
+                        </p>
+
+                        <img
+                            src={signatureImage}
+                            alt="Signature preview"
+                            className="mt-2 max-h-24 border rounded p-2"
+                        />
 
                         <button
                             type="button"
-                            onClick={
-                                handleRemoveSignature
-                            }
-                            style={{
-                                marginTop: "8px",
-                                padding: "7px 12px",
-                                border: "none",
-                                borderRadius: "6px",
-                                cursor: "pointer"
-                            }}
+                            onClick={removeSignature}
+                            className="mt-2 text-red-600 underline"
                         >
-                            ❌ Remove Signature
+                            Remove Signature
                         </button>
 
                     </div>
-
-                )}
-
-
-                {/* =================================================
-                    OUTPUT FILE
-                ================================================= */}
-
-                <div className="formGroup">
-
-                    <label>
-                        Output File Name
-                    </label>
-
-                    <input
-                        type="text"
-                        value={outputFileName}
-                        onChange={(e) =>
-                            setOutputFileName(
-                                e.target.value
-                            )
-                        }
-                        placeholder="filled-form.pdf"
-                    />
-
-                </div>
-
-
-                {/* =================================================
-                    ERROR
-                ================================================= */}
-
-                {error && (
-
-                    <div
-                        className="errorMessage"
-                        style={{
-                            marginTop: "15px"
-                        }}
-                    >
-
-                        ❌ {error}
-
-                    </div>
-
-                )}
-
-
-                {/* =================================================
-                    SUCCESS
-                ================================================= */}
-
-                {message && (
-
-                    <div
-                        className="successMessage"
-                        style={{
-                            marginTop: "15px"
-                        }}
-                    >
-
-                        ✅ {message}
-
-                    </div>
-
-                )}
-
-
-                {/* =================================================
-                    CREATE FIELD
-                ================================================= */}
-
-                <button
-                    className="primaryButton"
-                    onClick={
-                        handleCreateField
-                    }
-                    disabled={loading}
-                    style={{
-                        marginTop: "15px"
-                    }}
-                >
-
-                    {loading
-                        ? "⏳ Processing..."
-                        : "➕ Create Form Field"}
-
-                </button>
-
-
-                {/* =================================================
-                    CREATED FIELD
-                ================================================= */}
-
-                {createdField && (
-
-                    <div
-                        className="successMessage"
-                        style={{
-                            marginTop: "15px"
-                        }}
-                    >
-
-                        <strong>
-                            ✅ Field Created
-                        </strong>
-
-                        <p>
-                            Field:{" "}
-                            {createdField.fieldName ||
-                                fieldName}
-                        </p>
-
-                        <p>
-                            Position: (
-                            {createdField.x ??
-                                x},{" "}
-                            {createdField.y ??
-                                y}
-                            )
-                        </p>
-
-                    </div>
-
-                )}
-
-
-                {/* =================================================
-                    FILL PDF
-                ================================================= */}
-
-                <button
-                    className="primaryButton"
-                    onClick={
-                        handleFillPdf
-                    }
-                    disabled={loading}
-                    style={{
-                        marginTop: "10px"
-                    }}
-                >
-
-                    {loading
-                        ? "⏳ Filling PDF..."
-                        : "📝 Fill PDF"}
-
-                </button>
-
-
-                {/* =================================================
-                    DOWNLOAD
-                ================================================= */}
-
-                {resultFileName && (
-
-                    <div
-                        className="resultActions"
-                        style={{
-                            marginTop: "20px"
-                        }}
-                    >
-
-                        <button
-                            className="downloadButton"
-                            onClick={
-                                handleDownload
-                            }
-                        >
-
-                            ⬇️ Download Filled PDF
-
-                        </button>
-
-                        <p className="resultFileName">
-
-                            📄 {resultFileName}
-
-                        </p>
-
-                    </div>
-
                 )}
 
             </div>
 
-        </div>
+            {/* OUTPUT FILE NAME */}
 
+            <div className="mt-6">
+
+                <label className="block font-medium mb-2">
+                    Output PDF Name
+                </label>
+
+                <input
+                    type="text"
+                    value={outputFileName}
+                    onChange={(e) => setOutputFileName(e.target.value)}
+                    className="w-full border rounded-lg p-3"
+                />
+
+            </div>
+
+            {/* FILL PDF */}
+
+            <button
+                type="button"
+                onClick={handleFillPdf}
+                disabled={loading}
+                className="mt-6 w-full bg-green-600 hover:bg-green-700 text-white p-3 rounded-lg disabled:opacity-50"
+            >
+                {loading ? "Processing PDF..." : "Fill PDF"}
+            </button>
+
+            {/* DOWNLOAD */}
+
+            {resultFileName && (
+                <button
+                    type="button"
+                    onClick={handleDownload}
+                    disabled={loading}
+                    className="mt-4 w-full bg-purple-600 hover:bg-purple-700 text-white p-3 rounded-lg disabled:opacity-50"
+                >
+                    Download Filled PDF
+                </button>
+            )}
+
+        </div>
     );
 }
-
-export default PdfFormField;
