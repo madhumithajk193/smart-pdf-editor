@@ -1,141 +1,86 @@
- package com.smartpdf.backend.controller;
 
+package com.smartpdf.backend.controller;
+
+import com.smartpdf.backend.security.GuestIdentityFilter;
 import com.smartpdf.backend.service.ExcelToPdfService;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.Resource;
+import jakarta.servlet.http.HttpServletRequest;
 
-import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/pdfs")
-@CrossOrigin(origins = "http://localhost:5173")
 public class ExcelToPdfController {
 
-    @Autowired
-    private ExcelToPdfService excelToPdfService;
+    private final ExcelToPdfService excelToPdfService;
 
+    public ExcelToPdfController(
+            ExcelToPdfService excelToPdfService) {
+
+        this.excelToPdfService = excelToPdfService;
+    }
 
     // =====================================================
     // EXCEL TO PDF
     // =====================================================
 
-    @PostMapping("/excel-to-pdf")
+    @PostMapping(
+            value = "/excel-to-pdf",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
     public ResponseEntity<?> convertExcelToPdf(
-            @RequestParam String inputFileName,
-            @RequestParam(defaultValue = "converted.pdf")
-            String outputFileName
-    ) {
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(required = false) String outputFileName,
+            HttpServletRequest request) {
 
         try {
 
-            String outputPath =
-                    excelToPdfService.convertExcelToPdf(
-                            inputFileName,
-                            outputFileName
-                    );
-
-            return ResponseEntity.ok(outputPath);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .internalServerError()
-                    .body(
-                            "Excel to PDF conversion failed: "
-                                    + e.getMessage()
-                    );
-        }
-    }
-
-
-    // =====================================================
-    // DOWNLOAD PDF
-    // =====================================================
-    @GetMapping("/download-excel-pdf/{fileName}")
-    public ResponseEntity<Resource> downloadPdf(
-            @PathVariable String fileName
-    ) {
-
-        try {
-
-            Path uploadDir =
-                    Paths.get(
-                                    System.getProperty("user.dir")
-                            )
-                            .resolve("uploads")
-                            .toAbsolutePath()
-                            .normalize();
-
-
-            fileName =
-                    Paths.get(fileName)
-                            .getFileName()
-                            .toString();
-
-
-            Path filePath =
-                    uploadDir
-                            .resolve(fileName)
-                            .normalize();
-
-
-            System.out.println("=================================");
-            System.out.println("DOWNLOAD PDF");
-            System.out.println("File name : " + fileName);
-            System.out.println("File path : " + filePath);
-            System.out.println(
-                    "Exists    : " +
-                            Files.exists(filePath)
+            String guestId = (String) request.getAttribute(
+                    GuestIdentityFilter.GUEST_ID_ATTRIBUTE
             );
-            System.out.println("=================================");
 
-
-            if (!Files.exists(filePath)) {
-
+            if (guestId == null || guestId.isBlank()) {
                 return ResponseEntity
-                        .notFound()
-                        .build();
+                        .status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of(
+                                "error",
+                                "Guest identity not found."
+                        ));
             }
 
+            String fileName = excelToPdfService.convertExcelToPdf(
+                    file,
+                    guestId,
+                    outputFileName
+            );
 
-            Resource resource =
-                    new FileSystemResource(filePath);
-
-
-            return ResponseEntity
-                    .ok()
-                    .contentType(
-                            MediaType.APPLICATION_PDF
+            return ResponseEntity.ok(
+                    Map.of(
+                            "message", "Excel converted to PDF successfully.",
+                            "fileName", fileName,
+                            "downloadUrl",
+                            "/api/pdfs/download-file/" + fileName
                     )
-                    .header(
-                            HttpHeaders.CONTENT_DISPOSITION,
-                            "attachment; filename=\"" +
-                                    fileName +
-                                    "\""
-                    )
-                    .body(resource);
-
+            );
 
         } catch (Exception e) {
 
             e.printStackTrace();
 
             return ResponseEntity
-                    .internalServerError()
-                    .build();
+                    .status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of(
+                            "error",
+                            "Excel to PDF conversion failed: " +
+                                    e.getMessage()
+                    ));
         }
     }
 }
-
