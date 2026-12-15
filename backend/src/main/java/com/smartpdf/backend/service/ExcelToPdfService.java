@@ -1,5 +1,8 @@
 
-        package com.smartpdf.backend.service;
+package com.smartpdf.backend.service;
+
+import com.smartpdf.backend.entity.PdfFile;
+import com.smartpdf.backend.repository.PdfRepository;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -16,251 +19,231 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class ExcelToPdfService {
 
-    private final Path uploadDir =
-            Paths.get(System.getProperty("user.dir"))
-                    .resolve("uploads")
-                    .toAbsolutePath()
-                    .normalize();
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
+    public ExcelToPdfService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
 
-    // =====================================================
-    // EXCEL TO PDF
-    // =====================================================
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     public String convertExcelToPdf(
-            String inputFileName,
-            String outputFileName
-    ) throws IOException {
+            MultipartFile file,
+            String guestId,
+            String outputFileName) throws IOException {
 
-
-        // -------------------------------------------------
-        // CREATE UPLOAD DIRECTORY
-        // -------------------------------------------------
-
-        Files.createDirectories(uploadDir);
-
-
-        // -------------------------------------------------
-        // CLEAN FILE NAMES
-        // -------------------------------------------------
-
-        inputFileName =
-                Paths.get(inputFileName)
-                        .getFileName()
-                        .toString();
-
-        outputFileName =
-                Paths.get(outputFileName)
-                        .getFileName()
-                        .toString();
-
-
-        // -------------------------------------------------
-        // DEFAULT OUTPUT NAME
-        // -------------------------------------------------
-
-        if (outputFileName.isBlank()) {
-            outputFileName = "converted.pdf";
+        if (file == null || file.isEmpty()) {
+            throw new IOException("Excel file is empty.");
         }
 
+        if (guestId == null || guestId.isBlank()) {
+            throw new IOException("Guest identity not found.");
+        }
 
-        // -------------------------------------------------
-        // MAKE SURE OUTPUT IS PDF
-        // -------------------------------------------------
+        String originalName = file.getOriginalFilename();
 
-        if (!outputFileName
-                .toLowerCase()
-                .endsWith(".pdf")) {
+        if (originalName == null ||
+                !originalName.toLowerCase().endsWith(".xlsx")) {
+            throw new IOException("Only Excel .xlsx files are supported.");
+        }
 
+        // 1. Validate output filename.
+
+        if (outputFileName == null || outputFileName.isBlank()) {
+            outputFileName = originalName.replaceFirst(
+                    "(?i)\\.xlsx$", ".pdf"
+            );
+        }
+
+        outputFileName = Path.of(outputFileName)
+                .getFileName()
+                .toString()
+                .replaceAll("[^a-zA-Z0-9._-]", "_");
+
+        if (!outputFileName.toLowerCase().endsWith(".pdf")) {
             outputFileName += ".pdf";
         }
 
+        String uniqueFileName =
+                UUID.randomUUID() + "_" + outputFileName;
 
-        // -------------------------------------------------
-        // FILE PATHS
-        // -------------------------------------------------
+        String objectKey =
+                "excel-to-pdf/" + UUID.randomUUID() + "/" + uniqueFileName;
 
-        Path inputPath =
-                uploadDir
-                        .resolve(inputFileName)
-                        .normalize();
+        Path inputPath = null;
+        Path outputPath = null;
 
-        Path outputPath =
-                uploadDir
-                        .resolve(outputFileName)
-                        .normalize();
+        boolean uploaded = false;
 
+        try {
 
-        // -------------------------------------------------
-        // CHECK EXCEL FILE
-        // -------------------------------------------------
+            // 2. Create temporary Excel file.
 
-        if (!Files.exists(inputPath)) {
-
-            throw new IOException(
-                    "Excel file does not exist: " +
-                            inputPath
-            );
-        }
-
-
-        System.out.println("=================================");
-        System.out.println("EXCEL TO PDF");
-        System.out.println("Excel : " + inputPath);
-        System.out.println("PDF   : " + outputPath);
-        System.out.println("=================================");
-
-
-        // =================================================
-        // READ EXCEL
-        // =================================================
-
-        try (
-                InputStream inputStream =
-                        Files.newInputStream(inputPath);
-
-                Workbook workbook =
-                        new XSSFWorkbook(inputStream);
-
-                PDDocument document =
-                        new PDDocument()
-        ) {
-
-
-            DataFormatter formatter =
-                    new DataFormatter();
-
-
-            // -------------------------------------------------
-            // PROCESS FIRST SHEET
-            // -------------------------------------------------
-
-            Sheet sheet =
-                    workbook.getSheetAt(0);
-
-
-            // -------------------------------------------------
-            // CREATE FIRST PDF PAGE
-            // -------------------------------------------------
-
-            PDPage page =
-                    new PDPage(
-                            PDRectangle.A4
-                    );
-
-            document.addPage(page);
-
-
-            PDPageContentStream content =
-                    new PDPageContentStream(
-                            document,
-                            page
-                    );
-
-
-            content.beginText();
-
-            content.setFont(
-                    new PDType1Font(
-                            Standard14Fonts.FontName.HELVETICA
-                    ),
-                    10
+            inputPath = Files.createTempFile(
+                    "excel-input-",
+                    ".xlsx"
             );
 
-            content.setLeading(15);
+            file.transferTo(inputPath);
 
-            content.newLineAtOffset(
-                    40,
-                    750
+            // 3. Create temporary PDF file.
+
+            outputPath = Files.createTempFile(
+                    "excel-output-",
+                    ".pdf"
             );
 
+            // 4. Read Excel and generate PDF.
 
-            // =================================================
-            // READ ROWS
-            // =================================================
+            try (
+                    InputStream inputStream =
+                            Files.newInputStream(inputPath);
 
-            for (Row row : sheet) {
+                    Workbook workbook =
+                            new XSSFWorkbook(inputStream);
 
-                StringBuilder rowText =
-                        new StringBuilder();
+                    PDDocument document =
+                            new PDDocument()
+            ) {
 
-
-                // -------------------------------------------------
-                // READ CELLS
-                // -------------------------------------------------
-
-                for (Cell cell : row) {
-
-                    String value =
-                            formatter.formatCellValue(
-                                    cell
-                            );
-
-                    if (rowText.length() > 0) {
-                        rowText.append("    ");
-                    }
-
-                    rowText.append(value);
+                if (workbook.getNumberOfSheets() == 0) {
+                    throw new IOException("Excel workbook contains no sheets.");
                 }
 
+                DataFormatter formatter = new DataFormatter();
 
-                // -------------------------------------------------
-                // WRITE ROW TO PDF
-                // -------------------------------------------------
+                // Preserve the existing first-sheet conversion behavior.
+                Sheet sheet = workbook.getSheetAt(0);
 
-                content.showText(
-                        rowText.toString()
-                );
+                PDPage page = new PDPage(PDRectangle.A4);
+                document.addPage(page);
 
-                content.newLine();
+                try (PDPageContentStream content =
+                             new PDPageContentStream(document, page)) {
+
+                    content.beginText();
+
+                    content.setFont(
+                            new PDType1Font(
+                                    Standard14Fonts.FontName.HELVETICA
+                            ),
+                            10
+                    );
+
+                    content.setLeading(15);
+                    content.newLineAtOffset(40, 750);
+
+                    for (Row row : sheet) {
+
+                        StringBuilder rowText = new StringBuilder();
+
+                        for (Cell cell : row) {
+
+                            String value =
+                                    formatter.formatCellValue(cell);
+
+                            if (rowText.length() > 0) {
+                                rowText.append("    ");
+                            }
+
+                            rowText.append(value);
+                        }
+
+                        content.showText(rowText.toString());
+                        content.newLine();
+                    }
+
+                    content.endText();
+                }
+
+                document.save(outputPath.toFile());
             }
 
+            // 5. Verify generated PDF.
 
-            content.endText();
+            if (!Files.exists(outputPath) ||
+                    Files.size(outputPath) == 0) {
+                throw new IOException("PDF file was not created.");
+            }
 
-            content.close();
+            // 6. Upload PDF to Backblaze B2.
 
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
 
-            // -------------------------------------------------
-            // SAVE PDF
-            // -------------------------------------------------
+            // 7. Save guest-scoped PDF database record.
 
-            document.save(
-                    outputPath.toFile()
-            );
-        }
+            PdfFile pdfFile = new PdfFile();
 
+            pdfFile.setFileName(uniqueFileName);
+            pdfFile.setFilePath(objectKey);
+            pdfFile.setFileSize(Files.size(outputPath));
+            pdfFile.setGuestId(guestId);
 
-        // =================================================
-        // VERIFY
-        // =================================================
+            try {
+                pdfRepository.save(pdfFile);
 
-        if (!Files.exists(outputPath)) {
+            } catch (Exception databaseException) {
+
+                storageService.deleteFile(objectKey);
+                uploaded = false;
+
+                throw new IOException(
+                        "PDF uploaded, but database saving failed.",
+                        databaseException
+                );
+            }
+
+            return uniqueFileName;
+
+        } catch (Exception e) {
+
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupException) {
+                    e.addSuppressed(cleanupException);
+                }
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
 
             throw new IOException(
-                    "PDF file was not created."
+                    "Excel to PDF conversion failed: " + e.getMessage(),
+                    e
             );
+
+        } finally {
+
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (IOException ignored) {
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                }
+            }
         }
-
-
-        System.out.println("=================================");
-        System.out.println("EXCEL TO PDF SUCCESS");
-        System.out.println("PDF : " + outputPath);
-        System.out.println("=================================");
-
-
-        return outputPath
-                .toAbsolutePath()
-                .toString();
     }
 }
