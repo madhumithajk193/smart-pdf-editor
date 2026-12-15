@@ -1480,67 +1480,7 @@ public ResponseEntity<?> convertToWord(
                     );
         }
     }
-    @PostMapping(
-            value = "/excel-to-pdf",
-            consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
-            produces = MediaType.APPLICATION_PDF_VALUE
-    )
-    public ResponseEntity<?> excelToPdf(
-            @RequestParam("file") MultipartFile file) {
-
-        try {
-
-            System.out.println("=================================");
-            System.out.println("EXCEL TO PDF REQUEST RECEIVED");
-            System.out.println("File: " +
-                    (file != null
-                            ? file.getOriginalFilename()
-                            : "NULL"));
-            System.out.println("=================================");
-
-            if (file == null || file.isEmpty()) {
-
-                return ResponseEntity
-                        .badRequest()
-                        .body("Excel file is empty");
-            }
-
-            byte[] pdfBytes =
-                    pdfService.convertExcelToPdf(file);
-
-            System.out.println(
-                    "Excel converted successfully"
-            );
-
-            return ResponseEntity.ok()
-                    .header(
-                            HttpHeaders.CONTENT_DISPOSITION,
-                            "attachment; filename=\"converted-excel.pdf\""
-                    )
-                    .contentType(
-                            MediaType.APPLICATION_PDF
-                    )
-                    .body(pdfBytes);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            System.out.println(
-                    "EXCEL TO PDF FAILED: "
-                            + e.getMessage()
-            );
-
-            return ResponseEntity
-                    .status(
-                            HttpStatus.INTERNAL_SERVER_ERROR
-                    )
-                    .body(
-                            "Excel to PDF conversion failed: "
-                                    + e.getMessage()
-                    );
-        }
-    }
+  
     @PostMapping("/upload-word")
     public ResponseEntity<?> uploadWord(
             @RequestParam("file") MultipartFile file) {
