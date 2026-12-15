@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import com.smartpdf.backend.entity.PdfFile;
@@ -10,240 +11,187 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.UUID;
 
 @Service
 public class PdfToWordService {
 
-    @Autowired
-    private PdfRepository pdfRepository;
+    private final PdfRepository pdfRepository;
+    private final BackblazeStorageService storageService;
 
+    public PdfToWordService(
+            PdfRepository pdfRepository,
+            BackblazeStorageService storageService) {
 
-    private final Path uploadDir =
-            Paths.get(System.getProperty("user.dir"))
-                    .resolve("uploads")
-                    .toAbsolutePath()
-                    .normalize();
-
+        this.pdfRepository = pdfRepository;
+        this.storageService = storageService;
+    }
 
     public String convertPdfToWord(
             Long id,
-            String outputFileName
-    ) throws IOException {
+            String guestId,
+            String outputFileName) throws IOException {
 
-
-        // =====================================================
-        // 1. FIND PDF DATABASE RECORD
-        // =====================================================
-
-        PdfFile pdfFile = pdfRepository
-                .findById(id)
-                .orElseThrow(() ->
-                        new IOException(
-                                "PDF database record not found. ID: " + id
-                        )
-                );
-
-
-        System.out.println("=================================");
-        System.out.println("PDF TO WORD");
-        System.out.println("ID            : " + id);
-        System.out.println("Database name : " + pdfFile.getFileName());
-        System.out.println("Database path : " + pdfFile.getFilePath());
-        System.out.println("Upload folder : " + uploadDir);
-        System.out.println("=================================");
-
-
-        // =====================================================
-        // 2. GET DATABASE PATH
-        // =====================================================
-
-        Path inputPath =
-                Paths.get(pdfFile.getFilePath())
-                        .toAbsolutePath()
-                        .normalize();
-
-
-        // =====================================================
-        // 3. CHECK DATABASE PATH
-        // =====================================================
-
-        if (!Files.exists(inputPath)) {
-
-            System.out.println(
-                    "Database path does NOT exist."
-            );
-
-            /*
-             * Try finding the file using its database filename.
-             */
-            Path fallbackPath =
-                    uploadDir.resolve(
-                            pdfFile.getFileName()
-                    ).normalize();
-
-
-            System.out.println(
-                    "Fallback path: " + fallbackPath
-            );
-
-
-            if (Files.exists(fallbackPath)) {
-
-                inputPath = fallbackPath;
-
-                System.out.println(
-                        "Fallback file FOUND."
-                );
-
-            } else {
-
-                throw new IOException(
-                        "Source PDF file not found.\n" +
-                                "Database path: " + inputPath + "\n" +
-                                "Fallback path: " + fallbackPath + "\n" +
-                                "Database file name: " +
-                                pdfFile.getFileName()
-                );
-            }
+        if (id == null || guestId == null || guestId.isBlank()) {
+            throw new IOException("Invalid PDF or guest information.");
         }
 
+        // 1. Find PDF belonging to this guest.
 
-        // =====================================================
-        // 4. CREATE UPLOAD DIRECTORY
-        // =====================================================
+        PdfFile pdfFile = pdfRepository
+                .findByIdAndGuestId(id, guestId)
+                .orElseThrow(() ->
+                        new IOException("PDF not found or access denied.")
+                );
 
-        Files.createDirectories(uploadDir);
+        // 2. Validate output filename.
 
-
-        // =====================================================
-        // 5. VALIDATE OUTPUT NAME
-        // =====================================================
-
-        if (outputFileName == null ||
-                outputFileName.isBlank()) {
-
+        if (outputFileName == null || outputFileName.isBlank()) {
             outputFileName = "converted.docx";
         }
 
+        outputFileName = Path.of(outputFileName)
+                .getFileName()
+                .toString()
+                .replaceAll("[^a-zA-Z0-9._-]", "_");
 
-        /*
-         * Prevent directory traversal.
-         */
-        outputFileName =
-                Paths.get(outputFileName)
-                        .getFileName()
-                        .toString();
-
-
-        if (!outputFileName
-                .toLowerCase()
-                .endsWith(".docx")) {
-
+        if (!outputFileName.toLowerCase().endsWith(".docx")) {
             outputFileName += ".docx";
         }
 
+        String uniqueFileName =
+                UUID.randomUUID() + "_" + outputFileName;
 
-        // =====================================================
-        // 6. OUTPUT WORD PATH
-        // =====================================================
+        Path inputPath = null;
+        Path outputPath = null;
 
-        Path outputPath =
-                uploadDir
-                        .resolve(outputFileName)
-                        .normalize();
+        String objectKey =
+                "pdf-to-word/" + UUID.randomUUID() + "/" + uniqueFileName;
 
+        boolean uploaded = false;
 
-        System.out.println(
-                "Input PDF  : " + inputPath
-        );
+        try {
 
-        System.out.println(
-                "Output Word : " + outputPath
-        );
+            // 3. Download original PDF from Backblaze B2.
 
+            inputPath = storageService.downloadFile(
+                    pdfFile.getFilePath()
+            );
 
-        // =====================================================
-        // 7. OPEN PDF
-        // =====================================================
+            if (!Files.exists(inputPath)) {
+                throw new IOException("Source PDF could not be downloaded.");
+            }
 
-        try (
-                PDDocument pdfDocument =
-                        Loader.loadPDF(inputPath.toFile());
+            // 4. Create temporary Word file.
 
-                XWPFDocument wordDocument =
-                        new XWPFDocument()
-        ) {
+            outputPath = Files.createTempFile(
+                    "pdf-to-word-",
+                    ".docx"
+            );
 
-
-            // =================================================
-            // 8. EXTRACT TEXT
-            // =================================================
-
-            PDFTextStripper stripper =
-                    new PDFTextStripper();
-
-            String text =
-                    stripper.getText(pdfDocument);
-
-
-            // =================================================
-            // 9. CREATE WORD PARAGRAPH
-            // =================================================
-
-            XWPFParagraph paragraph =
-                    wordDocument.createParagraph();
-
-
-            paragraph
-                    .createRun()
-                    .setText(text);
-
-
-            // =================================================
-            // 10. SAVE WORD FILE
-            // =================================================
+            // 5. Extract PDF text and create Word document.
 
             try (
-                    FileOutputStream outputStream =
-                            new FileOutputStream(
-                                    outputPath.toFile()
-                            )
+                    PDDocument pdfDocument =
+                            Loader.loadPDF(inputPath.toFile());
+
+                    XWPFDocument wordDocument =
+                            new XWPFDocument()
             ) {
 
-                wordDocument.write(outputStream);
+                PDFTextStripper stripper = new PDFTextStripper();
+
+                String extractedText =
+                        stripper.getText(pdfDocument);
+
+                XWPFParagraph paragraph =
+                        wordDocument.createParagraph();
+
+                paragraph.createRun().setText(extractedText);
+
+                wordDocument.write(
+                        Files.newOutputStream(outputPath)
+                );
             }
-        }
 
+            if (!Files.exists(outputPath) ||
+                    Files.size(outputPath) == 0) {
 
-        // =====================================================
-        // 11. VERIFY OUTPUT
-        // =====================================================
+                throw new IOException(
+                        "Word document was not created."
+                );
+            }
 
-        if (!Files.exists(outputPath)) {
+            // 6. Upload Word document to Backblaze B2.
+
+            storageService.uploadPath(outputPath, objectKey);
+            uploaded = true;
+
+            // 7. Save guest-scoped database record.
+
+            PdfFile wordFile = new PdfFile();
+
+            wordFile.setFileName(uniqueFileName);
+            wordFile.setFilePath(objectKey);
+            wordFile.setFileSize(Files.size(outputPath));
+            wordFile.setGuestId(guestId);
+
+            try {
+                pdfRepository.save(wordFile);
+            } catch (Exception databaseException) {
+
+                storageService.deleteFile(objectKey);
+                uploaded = false;
+
+                throw new IOException(
+                        "Word file uploaded, but database saving failed.",
+                        databaseException
+                );
+            }
+
+            return uniqueFileName;
+
+        } catch (Exception e) {
+
+            if (uploaded) {
+                try {
+                    storageService.deleteFile(objectKey);
+                } catch (Exception cleanupException) {
+                    e.addSuppressed(cleanupException);
+                }
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
 
             throw new IOException(
-                    "Word file was not created: "
-                            + outputPath
+                    "PDF to Word conversion failed: " + e.getMessage(),
+                    e
             );
+
+        } finally {
+
+            // 8. Clean temporary files.
+
+            if (inputPath != null) {
+                try {
+                    Files.deleteIfExists(inputPath);
+                } catch (IOException ignored) {
+                }
+            }
+
+            if (outputPath != null) {
+                try {
+                    Files.deleteIfExists(outputPath);
+                } catch (IOException ignored) {
+                }
+            }
         }
-
-
-        System.out.println("=================================");
-        System.out.println("CONVERSION SUCCESS");
-        System.out.println("Word file: " + outputPath);
-        System.out.println("=================================");
-
-
-        return outputPath
-                .toAbsolutePath()
-                .toString();
     }
 }
