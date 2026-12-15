@@ -2056,92 +2056,97 @@ public ResponseEntity<?> findAndReplacePdf(
                     .build();
         }
     }
-    @PostMapping("/form-fields/fill/{pdfId}")
-    public ResponseEntity<?> fillPdfForm(
-            @PathVariable Long pdfId,
+ 
+@PostMapping("/form-fields/{pdfId}")
+public ResponseEntity<?> createFormField(
+        @PathVariable Long pdfId,
+        @RequestParam String fieldName,
+        @RequestParam String fieldType,
+        @RequestParam Integer pageNumber,
+        @RequestParam Float x,
+        @RequestParam Float y,
+        @RequestParam Float width,
+        @RequestParam Float height
+) {
+    try {
+        String guestId = getCurrentGuestId();
 
-            @RequestBody Map<String, Object> request
-    ) {
+        CustomFormField field =
+                customFormFieldService.createField(
+                        pdfId,
+                        guestId,
+                        fieldName,
+                        fieldType,
+                        pageNumber,
+                        x,
+                        y,
+                        width,
+                        height
+                );
 
-        try {
+        return ResponseEntity.ok(field);
 
-            Object fieldsObject = request.get("fields");
-            List<CustomFormField> fields =
-                    objectMapper.convertValue(
-                            fieldsObject,
-                            new TypeReference<List<CustomFormField>>() {}
-                    );
-
-
-
-            String signatureImage =
-                    (String) request.get("signatureImage");
-
-            String outputFileName =
-                    (String) request.get("outputFileName");
-
-            String savedPath =
-                    pdfFormFillService.fillPdf(
-                            pdfId,
-                            fields,
-                            signatureImage,
-                            outputFileName
-                    );
-
-            String fileName =
-                    Paths.get(savedPath)
-                            .getFileName()
-                            .toString();
-
-            return ResponseEntity.ok(
-                    Map.of(
-                            "message",
-                            "PDF filled successfully",
-
-                            "fileName",
-                            fileName,
-
-                            "downloadUrl",
-                            "/api/pdfs/download-file/"
-                                    + fileName
-                    )
-            );
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .status(HttpStatus.BAD_REQUEST)
-                    .body(
-                            "Error filling PDF: "
-                                    + e.getMessage()
-                    );
-        }
-    }
-    private String getCurrentGuestId() {
-
-    ServletRequestAttributes attributes =
-            (ServletRequestAttributes)
-                    RequestContextHolder.getRequestAttributes();
-
-    if (attributes == null) {
-        throw new IllegalStateException(
-                "Guest identity is unavailable."
+    } catch (Exception e) {
+        return ResponseEntity.badRequest().body(
+                Map.of(
+                        "message",
+                        e.getMessage() == null
+                                ? "Unable to create form field"
+                                : e.getMessage()
+                )
         );
     }
-
-    HttpServletRequest request = attributes.getRequest();
-
-   String guestId = (String) attributes.getRequest().getAttribute(
-            GuestIdentityFilter.GUEST_ID_ATTRIBUTE
-    );
-    if (guestId == null || guestId.isBlank()) {
-        throw new IllegalStateException(
-                "Guest identity is missing."
-        );
-    }
-
-    return guestId;
 }
+
+@PostMapping("/form-fields/fill/{pdfId}")
+public ResponseEntity<?> fillPdfForm(
+        @PathVariable Long pdfId,
+        @RequestBody Map<String, Object> request
+) {
+    try {
+        String guestId = getCurrentGuestId();
+
+        Object fieldsObject = request.get("fields");
+
+        List<CustomFormField> fields =
+                objectMapper.convertValue(
+                        fieldsObject,
+                        new TypeReference<List<CustomFormField>>() {}
+                );
+
+        String signatureImage =
+                (String) request.get("signatureImage");
+
+        String outputFileName =
+                (String) request.get("outputFileName");
+
+        String fileName = pdfFormFillService.fillPdf(
+                pdfId,
+                guestId,
+                fields,
+                signatureImage,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message", "PDF filled successfully",
+                        "fileName", fileName,
+                        "downloadUrl",
+                                "/api/pdfs/download-file/" + fileName
+                )
+        );
+
+    } catch (Exception e) {
+        e.printStackTrace();
+
+        return ResponseEntity.badRequest().body(
+                Map.of(
+                        "message",
+                        e.getMessage() == null
+                                ? "Unable to fill PDF"
+                                : e.getMessage()
+                )
+        );
+    }
 }
