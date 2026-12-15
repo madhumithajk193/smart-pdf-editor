@@ -1365,36 +1365,59 @@ public ResponseEntity<?> protectWithPermissions(
                     );
         }
     }
-    @PostMapping("/to-word/{id}")
-    public ResponseEntity<?> convertToWord(
-            @PathVariable Long id,
-            @RequestParam("outputFileName")
-            String outputFileName
-    ) {
+   
+@PostMapping("/to-word/{id}")
+public ResponseEntity<?> convertToWord(
+        @PathVariable Long id,
+        @RequestParam(
+                value = "outputFileName",
+                defaultValue = "converted.docx"
+        ) String outputFileName,
+        HttpServletRequest request
+) {
 
-        try {
-            String result =
-                    pdfToWordService.convertPdfToWord(
-                            id,
-                            outputFileName
-                    );
+    try {
 
-            return ResponseEntity.ok(result);
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
+        if (guestId == null || guestId.isBlank()) {
             return ResponseEntity
-                    .status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(
-                            "Error converting PDF to Word: "
-                                    + e.getMessage()
-                    );
-
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "error",
+                            "Guest identity not found."
+                    ));
         }
 
+        String result = pdfToWordService.convertPdfToWord(
+                id,
+                guestId,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message", "PDF converted to Word successfully.",
+                        "fileName", result,
+                        "downloadUrl", "/api/pdfs/download-word/" + result
+                )
+        );
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(Map.of(
+                        "error",
+                        "Error converting PDF to Word: " + e.getMessage()
+                ));
     }
+}
+
 
     @PostMapping("/signature/{id}")
     public ResponseEntity<?> addSignature(
