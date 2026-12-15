@@ -997,35 +997,58 @@ public ResponseEntity<?> addWatermark(
                 .body("Error adding watermark: " + e.getMessage());
     }
 }
-    @PostMapping("/protect/{id}")
-    public ResponseEntity<?> protectPdf(
-            @PathVariable("id") Long id,
-            @RequestParam("password") String password,
-            @RequestParam("outputFileName") String outputFileName) {
 
-        try {
+@PostMapping("/protect/{id}")
+public ResponseEntity<?> protectPdf(
+        @PathVariable("id") Long id,
+        @RequestParam("password") String password,
+        @RequestParam("outputFileName") String outputFileName,
+        HttpServletRequest request) {
 
-            String result = pdfPasswordService.protectPdf(
-                    id,
-                    password,
-                    outputFileName
-            );
+    try {
 
-            return ResponseEntity.ok(result);
+        String guestId = (String) request.getAttribute(
+                GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+        );
 
-        } catch (Exception e) {
-
-            e.printStackTrace();
+        if (guestId == null || guestId.isBlank()) {
 
             return ResponseEntity
-                    .badRequest()
-                    .body(
-                            "Error protecting PDF: "
-                                    + e.getMessage()
-                    );
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of(
+                            "error",
+                            "Guest identity not found."
+                    ));
         }
 
+        String fileName = pdfPasswordService.protectPdf(
+                id,
+                guestId,
+                password,
+                outputFileName
+        );
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message", "PDF protected successfully.",
+                        "fileName", fileName,
+                        "downloadUrl", "/api/pdfs/download-file/" + fileName
+                )
+        );
+
+    } catch (Exception e) {
+
+        e.printStackTrace();
+
+        return ResponseEntity
+                .badRequest()
+                .body(Map.of(
+                        "error",
+                        "Error protecting PDF: " + e.getMessage()
+                ));
     }
+}
+
     @PostMapping("/remove-password/{id}")
     public ResponseEntity<?> removePassword(
             @PathVariable("id") Long id,
