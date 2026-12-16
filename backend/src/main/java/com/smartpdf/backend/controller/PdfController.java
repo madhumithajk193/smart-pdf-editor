@@ -1968,8 +1968,10 @@ public ResponseEntity<?> findAndReplacePdf(
         try {
 
             List<CustomFormField> fields =
-                    customFormFieldService.getFields(pdfId);
-
+                customFormFieldService.getFields(
+        pdfId,
+        getCurrentGuestId()
+);
             return ResponseEntity.ok(fields);
 
         } catch (IllegalArgumentException e) {
@@ -2072,18 +2074,18 @@ public ResponseEntity<?> createFormField(
         String guestId = getCurrentGuestId();
 
         CustomFormField field =
-                customFormFieldService.createField(
-                        pdfId,
-                        guestId,
-                        fieldName,
-                        fieldType,
-                        pageNumber,
-                        x,
-                        y,
-                        width,
-                        height
-                );
 
+customFormFieldService.createField(
+        pdfId,
+        getCurrentGuestId(),
+        fieldName,
+        fieldType,
+        pageNumber,
+        x,
+        y,
+        width,
+        height
+);
         return ResponseEntity.ok(field);
 
     } catch (Exception e) {
@@ -2150,4 +2152,30 @@ public ResponseEntity<?> fillPdfForm(
         );
     }
 }
+}
+private String getCurrentGuestId() {
+
+    ServletRequestAttributes attributes =
+            (ServletRequestAttributes)
+                    RequestContextHolder.getRequestAttributes();
+
+    if (attributes == null) {
+        throw new IllegalStateException(
+                "Request context is unavailable"
+        );
+    }
+
+    HttpServletRequest request = attributes.getRequest();
+
+    String guestId = (String) request.getAttribute(
+            GuestIdentityFilter.GUEST_ID_ATTRIBUTE
+    );
+
+    if (guestId == null || guestId.isBlank()) {
+        throw new IllegalStateException(
+                "Guest identity not found"
+        );
+    }
+
+    return guestId;
 }
