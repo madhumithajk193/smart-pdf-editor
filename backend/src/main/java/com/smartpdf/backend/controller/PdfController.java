@@ -1913,51 +1913,7 @@ public ResponseEntity<?> findAndReplacePdf(
     }
 }
 
-    @PostMapping("/form-fields/{pdfId}")
-    public ResponseEntity<?> createFormField(
-            @PathVariable Long pdfId,
-
-            @RequestParam String fieldName,
-
-            @RequestParam String fieldType,
-
-            @RequestParam Integer pageNumber,
-
-            @RequestParam Float x,
-
-            @RequestParam Float y,
-
-            @RequestParam Float width,
-
-            @RequestParam Float height
-    ) {
-
-        try {
-
-            CustomFormField field =
-                  customFormFieldService.createField(
-        pdfId,
-        getCurrentGuestId(),
-        fieldName,
-        fieldType,
-        pageNumber,
-        x,
-        y,
-        width,
-        height
-);
-
-            return ResponseEntity.ok(field);
-
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .status(HttpStatus.BAD_REQUEST)
-                    .body(e.getMessage());
-        }
-    }
+  
     // =========================================================
 // GET FORM FIELDS FOR PDF
 // =========================================================
