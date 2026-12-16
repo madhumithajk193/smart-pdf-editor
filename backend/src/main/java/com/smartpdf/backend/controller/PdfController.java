@@ -1994,71 +1994,62 @@ public ResponseEntity<?> findAndReplacePdf(
     // =========================================================
 // DOWNLOAD FILLED PDF FORM
 // =========================================================
+// DOWNLOAD FILLED PDF FORM
+// =========================================================
 
-    @GetMapping("/download-form/{fileName:.+}")
-    public ResponseEntity<Resource> downloadFilledForm(
-            @PathVariable String fileName) {
+@GetMapping("/download-form/{fileName:.+}")
+public ResponseEntity<byte[]> downloadFilledForm(
+        @PathVariable String fileName) {
+
+    try {
+        String guestId = getCurrentGuestId();
+
+        // Prevent path traversal and invalid filenames
+        String safeFileName = Paths.get(fileName)
+                .getFileName()
+                .toString();
+
+        if (!safeFileName.equals(fileName)
+                || safeFileName.isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+
+        // Find the PDF belonging to this guest
+        PdfFile pdfFile = pdfRepository
+                .findByFileNameAndGuestId(safeFileName, guestId)
+                .orElse(null);
+
+        if (pdfFile == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        // Download PDF from Backblaze B2
+        Path downloadedPath =
+                storageService.downloadFile(pdfFile.getFilePath());
 
         try {
+            byte[] pdfBytes = Files.readAllBytes(downloadedPath);
 
-            Path uploadDirectory =
-                    Paths.get(
-                                    System.getProperty("user.dir")
-                            )
-                            .resolve("uploads")
-                            .toAbsolutePath()
-                            .normalize();
-
-            Path filePath =
-                    uploadDirectory
-                            .resolve(fileName)
-                            .normalize();
-
-            // Prevent path traversal
-            if (!filePath.getParent()
-                    .equals(uploadDirectory)) {
-
-                return ResponseEntity
-                        .badRequest()
-                        .build();
-            }
-
-            if (!Files.exists(filePath) ||
-                    !Files.isRegularFile(filePath)) {
-
-                return ResponseEntity
-                        .notFound()
-                        .build();
-            }
-
-            Resource resource =
-                    new FileSystemResource(filePath);
-
-            return ResponseEntity
-                    .ok()
-                    .contentType(
-                            MediaType.APPLICATION_PDF
-                    )
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_PDF)
                     .header(
                             HttpHeaders.CONTENT_DISPOSITION,
-                            "attachment; filename=\""
-                                    + fileName
-                                    + "\""
+                            "attachment; filename=\"" + safeFileName + "\""
                     )
-                    .body(resource);
+                    .body(pdfBytes);
 
-        } catch (Exception e) {
-
-            e.printStackTrace();
-
-            return ResponseEntity
-                    .status(
-                            HttpStatus.INTERNAL_SERVER_ERROR
-                    )
-                    .build();
+        } finally {
+            Files.deleteIfExists(downloadedPath);
         }
+
+    } catch (Exception e) {
+        e.printStackTrace();
+        return ResponseEntity.status(
+                HttpStatus.INTERNAL_SERVER_ERROR
+        ).build();
     }
- 
+}
+   
 @PostMapping("/form-fields/{pdfId}")
 public ResponseEntity<?> createFormField(
         @PathVariable Long pdfId,
@@ -2074,18 +2065,18 @@ public ResponseEntity<?> createFormField(
         String guestId = getCurrentGuestId();
 
         CustomFormField field =
+                customFormFieldService.createField(
+                        pdfId,
+                        guestId,
+                        fieldName,
+                        fieldType,
+                        pageNumber,
+                        x,
+                        y,
+                        width,
+                        height
+                );
 
-customFormFieldService.createField(
-        pdfId,
-        getCurrentGuestId(),
-        fieldName,
-        fieldType,
-        pageNumber,
-        x,
-        y,
-        width,
-        height
-);
         return ResponseEntity.ok(field);
 
     } catch (Exception e) {
@@ -2152,8 +2143,7 @@ public ResponseEntity<?> fillPdfForm(
         );
     }
 }
-}
-private String getCurrentGuestId() {
+    private String getCurrentGuestId() {
 
     ServletRequestAttributes attributes =
             (ServletRequestAttributes)
@@ -2179,3 +2169,5 @@ private String getCurrentGuestId() {
 
     return guestId;
 }
+}
+
