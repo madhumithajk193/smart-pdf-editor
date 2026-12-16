@@ -1935,16 +1935,17 @@ public ResponseEntity<?> findAndReplacePdf(
         try {
 
             CustomFormField field =
-                    customFormFieldService.createField(
-                            pdfId,
-                            fieldName,
-                            fieldType,
-                            pageNumber,
-                            x,
-                            y,
-                            width,
-                            height
-                    );
+                  customFormFieldService.createField(
+        pdfId,
+        getCurrentGuestId(),
+        fieldName,
+        fieldType,
+        pageNumber,
+        x,
+        y,
+        width,
+        height
+);
 
             return ResponseEntity.ok(field);
 
