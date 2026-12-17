@@ -51,7 +51,7 @@ public class PdfFormFillService {
     }
 
     // =========================================================
-    // MAIN PDF FILL METHOD - B2 + GUEST SECURITY
+    // MAIN PDF FILL METHOD
     // =========================================================
 
     public String fillPdf(
@@ -63,14 +63,19 @@ public class PdfFormFillService {
     ) throws IOException {
 
         if (pdfId == null) {
-            throw new IllegalArgumentException("PDF ID cannot be null");
+            throw new IllegalArgumentException(
+                    "PDF ID cannot be null"
+            );
         }
 
         if (guestId == null || guestId.isBlank()) {
-            throw new IllegalArgumentException("Guest ID is required");
+            throw new IllegalArgumentException(
+                    "Guest ID is required"
+            );
         }
 
-        PdfFile pdfFile = pdfRepository.findByIdAndGuestId(pdfId, guestId)
+        PdfFile pdfFile = pdfRepository
+                .findByIdAndGuestId(pdfId, guestId)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "PDF not found or access denied"
@@ -79,24 +84,34 @@ public class PdfFormFillService {
 
         if (pdfFile.getFilePath() == null ||
                 pdfFile.getFilePath().isBlank()) {
-            throw new IOException("PDF storage path is missing");
+            throw new IOException(
+                    "PDF storage path is missing"
+            );
         }
 
         if ((submittedFields == null || submittedFields.isEmpty()) &&
                 (signatureImage == null || signatureImage.isBlank())) {
+
             throw new IllegalArgumentException(
                     "Please provide at least one field value or a signature"
             );
         }
 
-        // Retrieve the actual saved fields for this PDF.
+        // Get fields already saved for this PDF.
         List<CustomFormField> savedFields =
                 customFormFieldRepository.findByPdfFileId(pdfId);
 
+        if (savedFields == null) {
+            savedFields = new ArrayList<>();
+        }
+
+        // Collect submitted field values.
         Map<String, String> submittedValues = new HashMap<>();
 
         if (submittedFields != null) {
+
             for (CustomFormField submitted : submittedFields) {
+
                 if (submitted == null ||
                         submitted.getFieldName() == null ||
                         submitted.getFieldName().isBlank()) {
@@ -110,13 +125,21 @@ public class PdfFormFillService {
             }
         }
 
+        // Match submitted values with fields stored in the database.
+        // Use database coordinates, not coordinates supplied by the client.
         List<CustomFormField> fieldsToFill = new ArrayList<>();
 
         for (CustomFormField saved : savedFields) {
+
             String name = saved.getFieldName();
 
-            if (name != null && submittedValues.containsKey(name.trim())) {
-                saved.setFieldValue(submittedValues.get(name.trim()));
+            if (name != null &&
+                    submittedValues.containsKey(name.trim())) {
+
+                saved.setFieldValue(
+                        submittedValues.get(name.trim())
+                );
+
                 fieldsToFill.add(saved);
             }
         }
@@ -127,19 +150,21 @@ public class PdfFormFillService {
             );
         }
 
+        // Prepare output filename.
         String safeFileName = outputFileName;
 
         if (safeFileName == null || safeFileName.isBlank()) {
             safeFileName = "filled-" + pdfFile.getFileName();
         }
 
-        safeFileName = Paths.get(safeFileName).getFileName().toString();
+        safeFileName = Paths.get(safeFileName)
+                .getFileName()
+                .toString();
 
         if (!safeFileName.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
             safeFileName += ".pdf";
         }
 
-        // Add a unique suffix to avoid overwriting another result.
         String uniqueFileName =
                 UUID.randomUUID().toString().substring(0, 8)
                         + "-" + safeFileName;
@@ -149,25 +174,27 @@ public class PdfFormFillService {
         String uploadedObjectKey = null;
 
         try {
-            // Download the original PDF from Backblaze B2.
+
+            // Download original PDF from Backblaze B2.
             inputPath = storageService.downloadFile(
                     pdfFile.getFilePath()
             );
 
             outputPath = Files.createTempFile(
-                    "filled-pdf-", ".pdf"
+                    "filled-pdf-",
+                    ".pdf"
             );
 
             try (PDDocument document =
                          Loader.loadPDF(inputPath.toFile())) {
 
                 if (document.getNumberOfPages() == 0) {
-                    throw new IOException("The source PDF has no pages");
+                    throw new IOException(
+                            "The source PDF has no pages"
+                    );
                 }
 
-                Map<Integer, List<TextPosition>> pageText =
-                        extractTextPositions(document);
-
+                // Draw submitted text using saved custom coordinates.
                 for (CustomFormField field : fieldsToFill) {
 
                     String value = field.getFieldValue();
@@ -176,58 +203,46 @@ public class PdfFormFillService {
                         continue;
                     }
 
-                    int targetPage = 0;
                     Integer pageNumber = field.getPageNumber();
 
-                    if (pageNumber != null &&
-                            pageNumber >= 1 &&
-                            pageNumber <= document.getNumberOfPages()) {
-                        targetPage = pageNumber - 1;
-                    } else {
-                        targetPage = findFieldPage(field, pageText);
+                    if (pageNumber == null ||
+                            pageNumber < 1 ||
+                            pageNumber > document.getNumberOfPages()) {
+
+                        throw new IllegalArgumentException(
+                                "Invalid page number for field: "
+                                        + field.getFieldName()
+                        );
                     }
 
-                    if (targetPage < 0 ||
-                            targetPage >= document.getNumberOfPages()) {
-                        targetPage = 0;
-                    }
+                    PDPage page = document.getPage(pageNumber - 1);
 
-                    PDPage page = document.getPage(targetPage);
-
-                    String fieldName = field.getFieldName();
-
-                    if (fieldName == null) {
-                        continue;
-                    }
-
-                    LabelInfo label = findLabelPosition(
-                            pageText.get(targetPage),
-                            fieldName
+                    drawFieldValue(
+                            document,
+                            page,
+                            field,
+                            value
                     );
-
-                    if (label != null) {
-                        drawValueBesideLabel(
-                                document, page, label, value
-                        );
-                    } else {
-                        drawFieldValue(
-                                document, page, field, value
-                        );
-                    }
                 }
 
-                // Place the signature beside the signature label.
+                // Place signature using the PDF signature label.
                 if (signatureImage != null &&
                         !signatureImage.isBlank()) {
+
+                    Map<Integer, List<TextPosition>> pageText =
+                            extractTextPositions(document);
+
                     placeSignature(
-                            document, pageText, signatureImage
+                            document,
+                            pageText,
+                            signatureImage
                     );
                 }
 
                 document.save(outputPath.toFile());
             }
 
-            // Upload generated PDF to B2.
+            // Upload generated PDF to Backblaze B2.
             uploadedObjectKey =
                     "filled-pdfs/" + UUID.randomUUID()
                             + "/" + uniqueFileName;
@@ -237,8 +252,9 @@ public class PdfFormFillService {
                     uploadedObjectKey
             );
 
-            // Save the generated PDF record.
+            // Save generated PDF information.
             PdfFile result = new PdfFile();
+
             result.setFileName(uniqueFileName);
             result.setFilePath(uploadedObjectKey);
             result.setFileSize(Files.size(outputPath));
@@ -246,15 +262,19 @@ public class PdfFormFillService {
 
             try {
                 pdfRepository.save(result);
+
             } catch (Exception databaseException) {
+
                 storageService.deleteFile(uploadedObjectKey);
                 uploadedObjectKey = null;
+
                 throw databaseException;
             }
 
             return uniqueFileName;
 
         } finally {
+
             if (inputPath != null) {
                 Files.deleteIfExists(inputPath);
             }
@@ -262,6 +282,101 @@ public class PdfFormFillService {
             if (outputPath != null) {
                 Files.deleteIfExists(outputPath);
             }
+        }
+    }
+
+    // =========================================================
+    // DRAW TEXT USING SAVED CUSTOM FIELD COORDINATES
+    // =========================================================
+
+    private void drawFieldValue(
+            PDDocument document,
+            PDPage page,
+            CustomFormField field,
+            String value
+    ) throws IOException {
+
+        Float fieldX = field.getX();
+        Float fieldY = field.getY();
+        Float fieldWidth = field.getWidth();
+        Float fieldHeight = field.getHeight();
+
+        if (fieldX == null || fieldY == null ||
+                fieldWidth == null || fieldHeight == null) {
+
+            throw new IllegalArgumentException(
+                    "Form field coordinates are missing"
+            );
+        }
+
+        if (fieldWidth <= 0 || fieldHeight <= 0) {
+            throw new IllegalArgumentException(
+                    "Form field dimensions must be positive"
+            );
+        }
+
+        float pageHeight = page.getMediaBox().getHeight();
+        float pageWidth = page.getMediaBox().getWidth();
+
+        float x = fieldX;
+        float topY = fieldY;
+        float width = fieldWidth;
+        float height = fieldHeight;
+
+        // Validate field position.
+        if (x < 0 || topY < 0 ||
+                x + width > pageWidth ||
+                topY + height > pageHeight) {
+
+            throw new IllegalArgumentException(
+                    "Form field is outside the PDF page boundaries"
+            );
+        }
+
+        PDType1Font font = new PDType1Font(
+                Standard14Fonts.FontName.HELVETICA
+        );
+
+        float fontSize = Math.max(
+                8f,
+                Math.min(13f, height * 0.65f)
+        );
+
+        String cleanValue = fitText(
+                font,
+                cleanText(value),
+                fontSize,
+                Math.max(10f, width - 6f)
+        );
+
+        // Convert top-origin coordinates to PDF bottom-origin coordinates.
+        float pdfY = pageHeight - topY - height;
+
+        try (PDPageContentStream content =
+                     new PDPageContentStream(
+                             document,
+                             page,
+                             PDPageContentStream.AppendMode.APPEND,
+                             true,
+                             true
+                     )) {
+
+            // Do not paint a white rectangle over the original PDF.
+            content.beginText();
+
+            content.setFont(font, fontSize);
+            content.setNonStrokingColor(Color.BLACK);
+
+            float textY =
+                    pdfY + (height - fontSize) / 2f + 2f;
+
+            content.newLineAtOffset(
+                    x + 3f,
+                    textY
+            );
+
+            content.showText(cleanValue);
+            content.endText();
         }
     }
 
@@ -274,6 +389,7 @@ public class PdfFormFillService {
     ) throws IOException {
 
         PositionExtractor extractor = new PositionExtractor();
+
         extractor.setSortByPosition(true);
         extractor.getText(document);
 
@@ -281,7 +397,7 @@ public class PdfFormFillService {
     }
 
     // =========================================================
-    // FIND LABEL
+    // FIND SIGNATURE LABEL
     // =========================================================
 
     private LabelInfo findLabelPosition(
@@ -303,29 +419,20 @@ public class PdfFormFillService {
         List<LabelInfo> lines = buildTextLines(positions);
 
         for (LabelInfo line : lines) {
+
             if (normalize(line.text).equals(wanted)) {
                 return line;
             }
         }
 
-        String alternative = getAlternativeLabel(fieldName);
-
-        if (alternative != null) {
-            String normalizedAlternative = normalize(alternative);
-
-            for (LabelInfo line : lines) {
-                if (normalize(line.text).equals(normalizedAlternative)) {
-                    return line;
-                }
-            }
-        }
-
         for (LabelInfo line : lines) {
+
             String lineText = normalize(line.text);
 
             if (lineText.length() >= 4 &&
                     (lineText.contains(wanted) ||
                             wanted.contains(lineText))) {
+
                 return line;
             }
         }
@@ -355,21 +462,28 @@ public class PdfFormFillService {
         );
 
         List<TextPosition> currentLine = new ArrayList<>();
+
         float currentY = -10000f;
 
         for (TextPosition position : sorted) {
+
             float y = position.getYDirAdj();
 
             if (currentLine.isEmpty()) {
+
                 currentLine.add(position);
                 currentY = y;
                 continue;
             }
 
             if (Math.abs(y - currentY) <= 3.0f) {
+
                 currentLine.add(position);
+
             } else {
+
                 LabelInfo line = createLabelInfo(currentLine);
+
                 if (line != null) {
                     result.add(line);
                 }
@@ -381,7 +495,9 @@ public class PdfFormFillService {
         }
 
         if (!currentLine.isEmpty()) {
+
             LabelInfo line = createLabelInfo(currentLine);
+
             if (line != null) {
                 result.add(line);
             }
@@ -410,10 +526,12 @@ public class PdfFormFillService {
 
         float minX = Float.MAX_VALUE;
         float maxX = Float.MIN_VALUE;
+
         float minY = Float.MAX_VALUE;
         float maxY = Float.MIN_VALUE;
 
         for (TextPosition position : positions) {
+
             String unicode = position.getUnicode();
 
             if (unicode != null) {
@@ -422,11 +540,13 @@ public class PdfFormFillService {
 
             float x = position.getXDirAdj();
             float y = position.getYDirAdj();
+
             float width = position.getWidthDirAdj();
             float height = position.getHeightDir();
 
             minX = Math.min(minX, x);
             maxX = Math.max(maxX, x + width);
+
             minY = Math.min(minY, y);
             maxY = Math.max(maxY, y + height);
         }
@@ -438,6 +558,7 @@ public class PdfFormFillService {
         }
 
         LabelInfo info = new LabelInfo();
+
         info.text = clean;
         info.x = minX;
         info.y = minY;
@@ -445,192 +566,6 @@ public class PdfFormFillService {
         info.height = Math.max(10f, maxY - minY);
 
         return info;
-    }
-
-    // =========================================================
-    // ALTERNATIVE LABEL
-    // =========================================================
-
-    private String getAlternativeLabel(String fieldName) {
-
-        if (fieldName == null) {
-            return null;
-        }
-
-        String name = normalize(fieldName);
-
-        if (name.contains("employee") && name.contains("name")) {
-            return "Employee Name";
-        }
-
-        if (name.contains("employee") && name.contains("id")) {
-            return "Employee ID";
-        }
-
-        if (name.contains("department")) {
-            return "Department";
-        }
-
-        if (name.contains("email")) {
-            return "Email";
-        }
-
-        if (name.contains("phone") || name.contains("mobile")) {
-            return "Phone Number";
-        }
-
-        if (name.contains("joining") && name.contains("date")) {
-            return "Joining Date";
-        }
-
-        if (name.contains("address")) {
-            return "Address";
-        }
-
-        if (name.contains("employment") && name.contains("type")) {
-            return "Employment Type";
-        }
-
-        if (name.contains("signature")) {
-            return "Employee Signature";
-        }
-
-        return null;
-    }
-
-    // =========================================================
-    // DRAW VALUE BESIDE LABEL
-    // =========================================================
-
-    private void drawValueBesideLabel(
-            PDDocument document,
-            PDPage page,
-            LabelInfo label,
-            String value
-    ) throws IOException {
-
-        float pageWidth = page.getMediaBox().getWidth();
-        float pageHeight = page.getMediaBox().getHeight();
-
-        float x = label.x + label.width + 18f;
-        float topY = label.y;
-
-        float availableWidth = pageWidth - x - 25f;
-
-        if (availableWidth < 60f) {
-            x = label.x;
-            topY = label.y + label.height + 3f;
-            availableWidth = pageWidth - x - 25f;
-        }
-
-        PDType1Font font =
-                new PDType1Font(Standard14Fonts.FontName.HELVETICA);
-
-        float fontSize = Math.min(
-                11f, Math.max(9f, label.height)
-        );
-
-        String cleanValue = fitText(
-                font, cleanText(value), fontSize, availableWidth
-        );
-
-        float pdfY = pageHeight - topY - label.height;
-
-        try (PDPageContentStream content =
-                     new PDPageContentStream(
-                             document,
-                             page,
-                             PDPageContentStream.AppendMode.APPEND,
-                             true,
-                             true
-                     )) {
-
-            content.saveGraphicsState();
-            content.setNonStrokingColor(Color.WHITE);
-            content.addRect(
-                    x - 2f, pdfY - 2f,
-                    availableWidth, label.height + 5f
-            );
-            content.fill();
-            content.restoreGraphicsState();
-
-            content.beginText();
-            content.setFont(font, fontSize);
-            content.setNonStrokingColor(Color.BLACK);
-            content.newLineAtOffset(x, pdfY + 2f);
-            content.showText(cleanValue);
-            content.endText();
-        }
-    }
-
-    // =========================================================
-    // FALLBACK FIELD VALUE
-    // =========================================================
-
-    private void drawFieldValue(
-            PDDocument document,
-            PDPage page,
-            CustomFormField field,
-            String value
-    ) throws IOException {
-
-        Float fieldX = field.getX();
-        Float fieldY = field.getY();
-        Float fieldWidth = field.getWidth();
-        Float fieldHeight = field.getHeight();
-
-        if (fieldX == null || fieldY == null ||
-                fieldWidth == null || fieldHeight == null) {
-            return;
-        }
-
-        float x = fieldX;
-        float topY = fieldY;
-        float width = fieldWidth;
-        float height = fieldHeight;
-
-        PDType1Font font =
-                new PDType1Font(Standard14Fonts.FontName.HELVETICA);
-
-        float fontSize = Math.max(
-                8f, Math.min(13f, height * 0.65f)
-        );
-
-        String cleanValue = fitText(
-                font,
-                cleanText(value),
-                fontSize,
-                Math.max(10f, width - 6f)
-        );
-
-        float pageHeight = page.getMediaBox().getHeight();
-        float pdfY = pageHeight - topY - height;
-
-        try (PDPageContentStream content =
-                     new PDPageContentStream(
-                             document,
-                             page,
-                             PDPageContentStream.AppendMode.APPEND,
-                             true,
-                             true
-                     )) {
-
-            content.saveGraphicsState();
-            content.setNonStrokingColor(Color.WHITE);
-            content.addRect(x, pdfY, width, height);
-            content.fill();
-            content.restoreGraphicsState();
-
-            content.beginText();
-            content.setFont(font, fontSize);
-            content.setNonStrokingColor(Color.BLACK);
-
-            float textY = pdfY + (height - fontSize) / 2f + 2f;
-
-            content.newLineAtOffset(x + 3f, textY);
-            content.showText(cleanValue);
-            content.endText();
-        }
     }
 
     // =========================================================
@@ -646,29 +581,36 @@ public class PdfFormFillService {
         int signaturePage = -1;
         LabelInfo signatureLabel = null;
 
+        // Search for Employee Signature.
         for (Map.Entry<Integer, List<TextPosition>> entry :
                 pageText.entrySet()) {
 
             LabelInfo found = findLabelPosition(
-                    entry.getValue(), "Employee Signature"
+                    entry.getValue(),
+                    "Employee Signature"
             );
 
             if (found != null) {
+
                 signaturePage = entry.getKey();
                 signatureLabel = found;
                 break;
             }
         }
 
+        // Fallback: search for Signature.
         if (signatureLabel == null) {
+
             for (Map.Entry<Integer, List<TextPosition>> entry :
                     pageText.entrySet()) {
 
                 LabelInfo found = findLabelPosition(
-                        entry.getValue(), "Signature"
+                        entry.getValue(),
+                        "Signature"
                 );
 
                 if (found != null) {
+
                     signaturePage = entry.getKey();
                     signatureLabel = found;
                     break;
@@ -677,14 +619,15 @@ public class PdfFormFillService {
         }
 
         if (signatureLabel == null) {
-            System.out.println("Employee Signature label not found.");
+
+            System.out.println(
+                    "Employee Signature label not found."
+            );
+
             return;
         }
 
         PDPage page = document.getPage(signaturePage);
-
-        float x = signatureLabel.x + signatureLabel.width + 15f;
-        float topY = signatureLabel.y;
 
         float pageWidth = page.getMediaBox().getWidth();
         float pageHeight = page.getMediaBox().getHeight();
@@ -692,19 +635,37 @@ public class PdfFormFillService {
         float signatureWidth = 115f;
         float signatureHeight = 35f;
 
+        float x = signatureLabel.x + signatureLabel.width + 15f;
+        float topY = signatureLabel.y;
+
+        // If there is not enough room to the right, place below.
         if (x + signatureWidth > pageWidth - 15f) {
+
             x = signatureLabel.x;
             topY = signatureLabel.y + signatureLabel.height + 5f;
         }
 
-        PDImageXObject image =
-                createSignatureImage(document, signatureImage);
+        // Validate signature placement.
+        if (x < 0 || topY < 0 ||
+                x + signatureWidth > pageWidth ||
+                topY + signatureHeight > pageHeight) {
+
+            throw new IOException(
+                    "Signature position is outside the PDF page"
+            );
+        }
+
+        PDImageXObject image = createSignatureImage(
+                document,
+                signatureImage
+        );
 
         if (image == null) {
             return;
         }
 
-        float pdfY = pageHeight - topY - signatureHeight;
+        float pdfY =
+                pageHeight - topY - signatureHeight;
 
         try (PDPageContentStream content =
                      new PDPageContentStream(
@@ -715,23 +676,19 @@ public class PdfFormFillService {
                              true
                      )) {
 
-            content.saveGraphicsState();
-            content.setNonStrokingColor(Color.WHITE);
-            content.addRect(
-                    x - 2f, pdfY - 2f,
-                    signatureWidth + 4f, signatureHeight + 4f
-            );
-            content.fill();
-
+            // Draw the signature without erasing existing PDF content.
             content.drawImage(
-                    image, x, pdfY,
-                    signatureWidth, signatureHeight
+                    image,
+                    x,
+                    pdfY,
+                    signatureWidth,
+                    signatureHeight
             );
-
-            content.restoreGraphicsState();
         }
 
-        System.out.println("Signature placed successfully.");
+        System.out.println(
+                "Signature placed successfully."
+        );
     }
 
     // =========================================================
@@ -743,14 +700,17 @@ public class PdfFormFillService {
             String signatureImage
     ) throws IOException {
 
-        if (signatureImage == null || signatureImage.isBlank()) {
+        if (signatureImage == null ||
+                signatureImage.isBlank()) {
             return null;
         }
 
         try {
+
             String base64 = signatureImage.trim();
 
             if (base64.startsWith("data:")) {
+
                 int comma = base64.indexOf(",");
 
                 if (comma >= 0) {
@@ -768,49 +728,28 @@ public class PdfFormFillService {
                     Base64.getDecoder().decode(base64);
 
             if (imageBytes.length == 0) {
-                throw new IOException("Signature image is empty");
+                throw new IOException(
+                        "Signature image is empty"
+                );
             }
 
             return PDImageXObject.createFromByteArray(
-                    document, imageBytes, "employee-signature.png"
+                    document,
+                    imageBytes,
+                    "employee-signature.png"
             );
 
         } catch (IllegalArgumentException e) {
+
             throw new IOException(
-                    "Invalid Base64 signature image", e
+                    "Invalid Base64 signature image",
+                    e
             );
         }
     }
 
     // =========================================================
-    // FIND FIELD PAGE
-    // =========================================================
-
-    private int findFieldPage(
-            CustomFormField field,
-            Map<Integer, List<TextPosition>> pageText
-    ) {
-
-        if (field == null || field.getFieldName() == null) {
-            return 0;
-        }
-
-        for (Map.Entry<Integer, List<TextPosition>> entry :
-                pageText.entrySet()) {
-
-            if (findLabelPosition(
-                    entry.getValue(),
-                    field.getFieldName()
-            ) != null) {
-                return entry.getKey();
-            }
-        }
-
-        return 0;
-    }
-
-    // =========================================================
-    // FIT TEXT
+    // FIT TEXT INSIDE FIELD WIDTH
     // =========================================================
 
     private String fitText(
@@ -838,10 +777,13 @@ public class PdfFormFillService {
         StringBuilder result = new StringBuilder();
 
         for (int i = 0; i < text.length(); i++) {
-            String candidate = result.toString() + text.charAt(i);
+
+            String candidate =
+                    result.toString() + text.charAt(i);
 
             float candidateWidth =
-                    font.getStringWidth(candidate) / 1000f * fontSize;
+                    font.getStringWidth(candidate)
+                            / 1000f * fontSize;
 
             if (candidateWidth > availableWidth) {
                 break;
@@ -858,6 +800,7 @@ public class PdfFormFillService {
     // =========================================================
 
     private String normalize(String text) {
+
         if (text == null) {
             return "";
         }
@@ -872,6 +815,7 @@ public class PdfFormFillService {
     // =========================================================
 
     private String cleanText(String text) {
+
         if (text == null) {
             return "";
         }
@@ -884,11 +828,13 @@ public class PdfFormFillService {
     }
 
     // =========================================================
-    // LABEL INFO
+    // LABEL INFORMATION
     // =========================================================
 
     private static class LabelInfo {
+
         String text;
+
         float x;
         float y;
         float width;
@@ -896,7 +842,7 @@ public class PdfFormFillService {
     }
 
     // =========================================================
-    // TEXT POSITION EXTRACTOR
+    // PDF TEXT POSITION EXTRACTOR
     // =========================================================
 
     private static class PositionExtractor
@@ -911,6 +857,7 @@ public class PdfFormFillService {
 
         @Override
         protected void processTextPosition(TextPosition text) {
+
             int pageNumber = getCurrentPageNo() - 1;
 
             positions.computeIfAbsent(
