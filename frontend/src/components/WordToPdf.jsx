@@ -1,291 +1,187 @@
+
 import { useEffect, useState } from "react";
 
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    "https://smartpdf-editor-backend.onrender.com"
+).replace(/\/+$/, "");
+
 function WordToPdf({ pdfList = [] }) {
-
     const [selectedWord, setSelectedWord] = useState("");
-    const [outputFileName, setOutputFileName] =
-        useState("converted.pdf");
-
+    const [outputFileName, setOutputFileName] = useState("converted.pdf");
     const [message, setMessage] = useState("");
-    const [downloadReady, setDownloadReady] =
-        useState(false);
-
-
-    // ==========================================
-    // GET ONLY WORD FILES
-    // ==========================================
+    const [downloadReady, setDownloadReady] = useState(false);
+    const [loading, setLoading] = useState(false);
 
     const wordFiles = Array.isArray(pdfList)
-        ? pdfList.filter((file) =>
+        ? pdfList.filter(file =>
             (file.fileName || file.file_name || "")
                 .toLowerCase()
                 .endsWith(".docx")
         )
         : [];
 
-
-    // ==========================================
-    // AUTOMATICALLY SELECT FIRST WORD FILE
-    // ==========================================
-
     useEffect(() => {
-
         if (wordFiles.length > 0 && !selectedWord) {
-
-            setSelectedWord(
-                String(wordFiles[0].id)
-            );
-
+            setSelectedWord(String(wordFiles[0].id));
         }
-
     }, [wordFiles.length, selectedWord]);
 
-
-    // ==========================================
-    // CONVERT WORD TO PDF
-    // ==========================================
-
     const handleConvert = async () => {
-
         if (!selectedWord) {
-
-            setMessage(
-                "❌ Please select a Word file"
-            );
-
+            setMessage("❌ Please select a Word file.");
             return;
         }
-
 
         if (!outputFileName.trim()) {
-
-            setMessage(
-                "❌ Please enter an output PDF name"
-            );
-
+            setMessage("❌ Please enter an output PDF name.");
             return;
         }
 
+        let finalName = outputFileName.trim();
+
+        if (!finalName.toLowerCase().endsWith(".pdf")) {
+            finalName += ".pdf";
+        }
 
         try {
-
-            setMessage(
-                "⏳ Converting Word to PDF..."
-            );
-
+            setLoading(true);
             setDownloadReady(false);
-
+            setMessage("⏳ Converting Word to PDF...");
 
             const response = await fetch(
-                `http://localhost:8080/api/pdfs/word-to-pdf/${selectedWord}?outputFileName=${encodeURIComponent(
-                    outputFileName.trim()
-                )}`,
+                `${API_BASE_URL}/api/pdfs/word-to-pdf/${encodeURIComponent(selectedWord)}?outputFileName=${encodeURIComponent(finalName)}`,
                 {
-                    method: "POST"
+                    method: "POST",
+                    credentials: "include"
                 }
             );
 
-
             if (!response.ok) {
-
-                const errorText =
-                    await response.text();
-
+                const errorText = await response.text();
                 throw new Error(
-                    errorText ||
-                    "Conversion failed"
+                    errorText || `Server error: ${response.status}`
                 );
             }
 
-
             await response.text();
 
-
-            setMessage(
-                "✅ Word converted to PDF successfully!"
-            );
-
+            setOutputFileName(finalName);
             setDownloadReady(true);
-
-
+            setMessage("✅ Word converted successfully!");
         } catch (error) {
-
-            console.error(
-                "Word to PDF error:",
-                error
-            );
-
-
-            setMessage(
-                "❌ Conversion failed: " +
-                error.message
-            );
-
-            setDownloadReady(false);
+            console.error("Word to PDF error:", error);
+            setMessage("❌ Conversion failed: " + error.message);
+        } finally {
+            setLoading(false);
         }
     };
 
+    const handleDownload = async () => {
+        try {
+            const response = await fetch(
+                `${API_BASE_URL}/api/pdfs/download-pdf/${encodeURIComponent(outputFileName.trim())}`,
+                {
+                    credentials: "include"
+                }
+            );
 
-    // ==========================================
-    // UI
-    // ==========================================
+            if (!response.ok) {
+                throw new Error("PDF download failed: " + response.status);
+            }
+
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = outputFileName.trim();
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(url);
+        } catch (error) {
+            console.error("PDF download error:", error);
+            setMessage("❌ Download failed: " + error.message);
+        }
+    };
 
     return (
-
         <div className="featureContainer">
+            <h2>📝 Word to PDF</h2>
 
-            <h2>
-                📝 Word to PDF
-            </h2>
-
-
-            <p>
-                Convert your Word document into a PDF document.
-            </p>
-
-
-            {/* =================================
-                SELECT WORD FILE
-            ================================= */}
+            <p>Convert your Word document into a PDF document.</p>
 
             <div className="formGroup">
-
-                <label>
-                    📝 Select Word File
-                </label>
-
+                <label>📝 Select Word File</label>
 
                 <select
                     value={selectedWord}
-                    onChange={(e) =>
-                        setSelectedWord(
-                            e.target.value
-                        )
-                    }
+                    onChange={e => {
+                        setSelectedWord(e.target.value);
+                        setDownloadReady(false);
+                        setMessage("");
+                    }}
                 >
+                    <option value="">-- Select Word File --</option>
 
-                    <option value="">
-                        -- Select Word File --
-                    </option>
-
-
-                    {wordFiles.map((file) => (
-
-                        <option
-                            key={file.id}
-                            value={file.id}
-                        >
-                            {file.fileName ||
-                                file.file_name}
+                    {wordFiles.map(file => (
+                        <option key={file.id} value={file.id}>
+                            {file.fileName || file.file_name}
                         </option>
-
                     ))}
-
                 </select>
 
-
-                {/* No Word files message */}
-
                 {wordFiles.length === 0 && (
-
-                    <p
-                        style={{
-                            color: "#777",
-                            marginTop: "8px"
-                        }}
-                    >
+                    <p style={{ color: "#777", marginTop: "8px" }}>
                         ⚠️ No Word files uploaded yet.
                     </p>
-
                 )}
-
             </div>
 
-
-            {/* =================================
-                OUTPUT PDF NAME
-            ================================= */}
-
             <div className="formGroup">
-
-                <label>
-                    📄 Output PDF Name
-                </label>
-
+                <label>📄 Output PDF Name</label>
 
                 <input
                     type="text"
                     value={outputFileName}
-                    onChange={(e) =>
-                        setOutputFileName(
-                            e.target.value
-                        )
-                    }
+                    onChange={e => {
+                        setOutputFileName(e.target.value);
+                        setDownloadReady(false);
+                    }}
                     placeholder="converted.pdf"
                 />
-
             </div>
-
-
-            {/* =================================
-                CONVERT BUTTON
-            ================================= */}
 
             <button
                 type="button"
                 className="primaryButton"
                 onClick={handleConvert}
+                disabled={loading}
             >
-                📝 Convert to PDF
+                {loading ? "⏳ Converting..." : "📝 Convert to PDF"}
             </button>
 
-
-            {/* =================================
-                MESSAGE
-            ================================= */}
-
             {message && (
-
                 <div className="successMessage">
-
                     {message}
 
-
-                    {/* =================================
-                        DOWNLOAD BUTTON
-                    ================================= */}
-
                     {downloadReady && (
-
-                        <div
-                            style={{
-                                marginTop: "15px"
-                            }}
-                        >
-
-                            <a
-                                href={
-                                    `http://localhost:8080/api/pdfs/download-pdf/${encodeURIComponent(
-                                        outputFileName.trim()
-                                    )}`
-                                }
-                                download
+                        <div style={{ marginTop: "15px" }}>
+                            <button
+                                type="button"
                                 className="downloadButton"
+                                onClick={handleDownload}
                             >
                                 ⬇️ Download PDF
-                            </a>
-
+                            </button>
                         </div>
-
                     )}
-
                 </div>
-
             )}
-
         </div>
     );
 }
-
 
 export default WordToPdf;
