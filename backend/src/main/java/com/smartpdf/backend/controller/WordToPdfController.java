@@ -15,7 +15,10 @@ import java.nio.file.Paths;
 
 @RestController
 @RequestMapping("/api/pdfs")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(
+    origins = "https://smartpdf-editor-frontend.onrender.com",
+    allowCredentials = "true"
+)
 public class WordToPdfController {
 
     @Autowired
