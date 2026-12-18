@@ -33,10 +33,11 @@ export default function PdfFormField({ onConversionSuccess }) {
     const [error, setError] = useState("");
 
     // =====================================================
-    // API RESPONSE HANDLER
+    // API RESPONSE
     // =====================================================
 
     const getResponseData = async (response) => {
+
         const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
@@ -49,6 +50,16 @@ export default function PdfFormField({ onConversionSuccess }) {
     };
 
     // =====================================================
+    // RESET FORM
+    // =====================================================
+
+    const resetField = () => {
+        setCreatedField(null);
+        setFieldValue("");
+        setResultFileName("");
+    };
+
+    // =====================================================
     // SIGNATURE UPLOAD
     // =====================================================
 
@@ -58,18 +69,31 @@ export default function PdfFormField({ onConversionSuccess }) {
 
         if (!file) return;
 
-        if (!file.type.startsWith("image/")) {
-            setError("Please select a valid signature image.");
+        if (!["image/png", "image/jpeg"].includes(file.type)) {
+            setError("Please select a PNG or JPEG signature image.");
+            event.target.value = "";
+            return;
+        }
+
+        if (file.size > 5 * 1024 * 1024) {
+            setError("Signature image must be smaller than 5 MB.");
+            event.target.value = "";
             return;
         }
 
         const reader = new FileReader();
 
         reader.onload = () => {
+
+            if (typeof reader.result !== "string") {
+                setError("Unable to read signature image.");
+                return;
+            }
+
             setSignatureImage(reader.result);
             setSignatureFileName(file.name);
             setError("");
-            setMessage("Signature image uploaded successfully.");
+            setMessage("Signature uploaded successfully.");
         };
 
         reader.onerror = () => {
@@ -94,11 +118,10 @@ export default function PdfFormField({ onConversionSuccess }) {
 
         setError("");
         setMessage("");
-        setCreatedField(null);
-        setResultFileName("");
+        resetField();
 
-        if (!selectedPdf) {
-            setError("Please enter a PDF ID.");
+        if (!selectedPdf || Number(selectedPdf) <= 0) {
+            setError("Please enter a valid PDF ID.");
             return;
         }
 
@@ -107,8 +130,25 @@ export default function PdfFormField({ onConversionSuccess }) {
             return;
         }
 
-        if (pageNumber < 1) {
-            setError("Page number must be greater than zero.");
+        if (
+            !Number.isInteger(Number(pageNumber)) ||
+            Number(pageNumber) < 1
+        ) {
+            setError("Please enter a valid page number.");
+            return;
+        }
+
+        if (
+            !Number.isFinite(Number(x)) ||
+            !Number.isFinite(Number(y)) ||
+            !Number.isFinite(Number(width)) ||
+            !Number.isFinite(Number(height)) ||
+            Number(x) < 0 ||
+            Number(y) < 0 ||
+            Number(width) <= 0 ||
+            Number(height) <= 0
+        ) {
+            setError("Please enter valid field coordinates and dimensions.");
             return;
         }
 
@@ -161,35 +201,37 @@ export default function PdfFormField({ onConversionSuccess }) {
         setMessage("");
         setResultFileName("");
 
-        if (!selectedPdf) {
-            setError("Please enter a PDF ID.");
+        if (!selectedPdf || Number(selectedPdf) <= 0) {
+            setError("Please enter a valid PDF ID.");
             return;
         }
 
         if (!createdField && !signatureImage) {
-            setError(
-                "Create a form field or upload a signature before filling."
-            );
+            setError("Create a form field or upload a signature first.");
             return;
         }
 
-        if (createdField && !fieldValue.trim() && !signatureImage) {
+        if (createdField && !signatureImage && !fieldValue.trim()) {
             setError("Please enter a value for your form field.");
             return;
         }
 
-        const finalOutputFileName =
-            outputFileName.trim() || "filled-form.pdf";
-
         const requestData = {
             fields: createdField
                 ? [{
-                    ...createdField,
-                    fieldValue: fieldValue
+                    id: createdField.id,
+                    fieldName: createdField.fieldName,
+                    fieldType: createdField.fieldType,
+                    fieldValue: fieldValue,
+                    pageNumber: createdField.pageNumber,
+                    x: createdField.x,
+                    y: createdField.y,
+                    width: createdField.width,
+                    height: createdField.height
                 }]
                 : [],
             signatureImage: signatureImage || null,
-            outputFileName: finalOutputFileName
+            outputFileName: outputFileName.trim() || "filled-form.pdf"
         };
 
         setLoading(true);
@@ -210,7 +252,12 @@ export default function PdfFormField({ onConversionSuccess }) {
 
             const data = await getResponseData(response);
 
+            if (!data.fileName) {
+                throw new Error("Backend did not return the generated PDF filename.");
+            }
+
             setResultFileName(data.fileName);
+
             setMessage(
                 data.message || "PDF filled successfully."
             );
@@ -263,7 +310,6 @@ export default function PdfFormField({ onConversionSuccess }) {
             const blob = await response.blob();
 
             const url = window.URL.createObjectURL(blob);
-
             const link = document.createElement("a");
 
             link.href = url;
@@ -288,10 +334,11 @@ export default function PdfFormField({ onConversionSuccess }) {
     };
 
     // =====================================================
-    // UI
+    // USER INTERFACE
     // =====================================================
 
     return (
+
         <div className="max-w-3xl mx-auto p-6 bg-white rounded-xl shadow-lg">
 
             <h2 className="text-2xl font-bold mb-2">
@@ -299,8 +346,8 @@ export default function PdfFormField({ onConversionSuccess }) {
             </h2>
 
             <p className="text-gray-600 mb-6">
-                Add custom fields, fill PDF information, and add
-                your signature.
+                Create custom PDF fields, enter information,
+                and add your signature.
             </p>
 
             {message && (
@@ -318,6 +365,7 @@ export default function PdfFormField({ onConversionSuccess }) {
             {/* PDF ID */}
 
             <div className="mb-5">
+
                 <label className="block font-semibold mb-2">
                     PDF ID
                 </label>
@@ -328,12 +376,12 @@ export default function PdfFormField({ onConversionSuccess }) {
                     value={selectedPdf}
                     onChange={(e) => {
                         setSelectedPdf(e.target.value);
-                        setCreatedField(null);
-                        setResultFileName("");
+                        resetField();
                     }}
                     placeholder="Enter uploaded PDF ID"
                     className="w-full border rounded-lg p-3"
                 />
+
             </div>
 
             {/* CREATE FIELD */}
@@ -347,6 +395,7 @@ export default function PdfFormField({ onConversionSuccess }) {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
                     <div>
+
                         <label className="block mb-1 font-medium">
                             Field Name / PDF Label
                         </label>
@@ -358,24 +407,31 @@ export default function PdfFormField({ onConversionSuccess }) {
                             className="w-full border rounded-lg p-3"
                             required
                         />
+
                     </div>
 
                     <div>
+
                         <label className="block mb-1 font-medium">
                             Field Type
                         </label>
 
                         <select
                             value={fieldType}
-                            onChange={(e) => setFieldType(e.target.value)}
+                            onChange={(e) => {
+                                setFieldType(e.target.value);
+                                setFieldValue("");
+                            }}
                             className="w-full border rounded-lg p-3"
                         >
                             <option value="TEXT">Text</option>
                             <option value="CHECKBOX">Checkbox</option>
                         </select>
+
                     </div>
 
                     <div>
+
                         <label className="block mb-1 font-medium">
                             Page Number
                         </label>
@@ -386,38 +442,49 @@ export default function PdfFormField({ onConversionSuccess }) {
                             value={pageNumber}
                             onChange={(e) => setPageNumber(Number(e.target.value))}
                             className="w-full border rounded-lg p-3"
+                            required
                         />
+
                     </div>
 
                     <div>
+
                         <label className="block mb-1 font-medium">
-                            X Position
+                            X Position (PDF points)
                         </label>
 
                         <input
                             type="number"
+                            min="0"
                             value={x}
                             onChange={(e) => setX(Number(e.target.value))}
                             className="w-full border rounded-lg p-3"
+                            required
                         />
+
                     </div>
 
                     <div>
+
                         <label className="block mb-1 font-medium">
-                            Y Position
+                            Y Position (PDF points from top)
                         </label>
 
                         <input
                             type="number"
+                            min="0"
                             value={y}
                             onChange={(e) => setY(Number(e.target.value))}
                             className="w-full border rounded-lg p-3"
+                            required
                         />
+
                     </div>
 
                     <div>
+
                         <label className="block mb-1 font-medium">
-                            Width
+                            Width (PDF points)
                         </label>
 
                         <input
@@ -426,12 +493,15 @@ export default function PdfFormField({ onConversionSuccess }) {
                             value={width}
                             onChange={(e) => setWidth(Number(e.target.value))}
                             className="w-full border rounded-lg p-3"
+                            required
                         />
+
                     </div>
 
                     <div>
+
                         <label className="block mb-1 font-medium">
-                            Height
+                            Height (PDF points)
                         </label>
 
                         <input
@@ -440,7 +510,9 @@ export default function PdfFormField({ onConversionSuccess }) {
                             value={height}
                             onChange={(e) => setHeight(Number(e.target.value))}
                             className="w-full border rounded-lg p-3"
+                            required
                         />
+
                     </div>
 
                 </div>
@@ -450,7 +522,7 @@ export default function PdfFormField({ onConversionSuccess }) {
                     disabled={loading}
                     className="mt-5 w-full bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-lg disabled:opacity-50"
                 >
-                    {loading ? "Processing..." : "Create Form Field"}
+                    {loading ? "Creating..." : "Create Form Field"}
                 </button>
 
             </form>
@@ -458,18 +530,21 @@ export default function PdfFormField({ onConversionSuccess }) {
             {/* FIELD VALUE */}
 
             {createdField && (
+
                 <div className="mt-6 p-4 border rounded-lg bg-gray-50">
 
                     <h3 className="font-bold mb-3">
                         Enter Field Value
                     </h3>
 
-                    <p className="text-sm text-gray-600 mb-2">
+                    <p className="text-sm text-gray-600 mb-3">
                         Created field: {createdField.fieldName}
                     </p>
 
                     {fieldType === "CHECKBOX" ? (
+
                         <label className="flex items-center gap-2">
+
                             <input
                                 type="checkbox"
                                 checked={fieldValue === "true"}
@@ -479,9 +554,13 @@ export default function PdfFormField({ onConversionSuccess }) {
                                     )
                                 }
                             />
+
                             Checked
+
                         </label>
+
                     ) : (
+
                         <input
                             type="text"
                             value={fieldValue}
@@ -489,9 +568,11 @@ export default function PdfFormField({ onConversionSuccess }) {
                             placeholder="Enter field value"
                             className="w-full border rounded-lg p-3"
                         />
+
                     )}
 
                 </div>
+
             )}
 
             {/* SIGNATURE */}
@@ -510,6 +591,7 @@ export default function PdfFormField({ onConversionSuccess }) {
                 />
 
                 {signatureFileName && (
+
                     <div className="mt-3">
 
                         <p className="text-sm text-gray-600">
@@ -531,6 +613,7 @@ export default function PdfFormField({ onConversionSuccess }) {
                         </button>
 
                     </div>
+
                 )}
 
             </div>
@@ -566,6 +649,7 @@ export default function PdfFormField({ onConversionSuccess }) {
             {/* DOWNLOAD */}
 
             {resultFileName && (
+
                 <button
                     type="button"
                     onClick={handleDownload}
@@ -574,6 +658,7 @@ export default function PdfFormField({ onConversionSuccess }) {
                 >
                     Download Filled PDF
                 </button>
+
             )}
 
         </div>
