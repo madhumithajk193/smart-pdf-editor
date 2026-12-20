@@ -66,47 +66,39 @@ public class WordToPdfService {
         Path inputPath = null;
 
         // Try database path first
-        if (file.getFilePath() != null &&
-                !file.getFilePath().isBlank()) {
+        // Download Word file from Backblaze B2 using database object key.
+if (file.getFilePath() != null &&
+        !file.getFilePath().isBlank()) {
 
-            Path databasePath =
-                    Paths.get(file.getFilePath())
-                            .toAbsolutePath()
-                            .normalize();
+    inputPath = storageService.downloadFile(
+            file.getFilePath()
+    );
+}
 
-            if (Files.exists(databasePath)) {
-                inputPath = databasePath;
-            }
-        }
+// Fallback for older files stored locally.
+if (inputPath == null &&
+        file.getFileName() != null) {
 
-        // Fallback to uploads folder
-        if (inputPath == null &&
-                file.getFileName() != null) {
+    Path fallbackPath = uploadDir
+            .resolve(file.getFileName())
+            .normalize();
 
-            Path fallbackPath =
-                    uploadDir
-                            .resolve(file.getFileName())
-                            .normalize();
+    if (Files.exists(fallbackPath)) {
+        inputPath = fallbackPath;
+    }
+}
 
-            if (Files.exists(fallbackPath)) {
-                inputPath = fallbackPath;
-            }
-        }
+// File not found
+if (inputPath == null ||
+        !Files.exists(inputPath)) {
 
-        // File not found
-        if (inputPath == null) {
-
-            throw new IOException(
-                    "Word file not found.\n" +
-                            "Database filename: " +
-                            file.getFileName() + "\n" +
-                            "Database path: " +
-                            file.getFilePath() + "\n" +
-                            "Upload folder: " +
-                            uploadDir
-            );
-        }
-
+    throw new IOException(
+            "Word file not found in Backblaze B2 or local storage.\n" +
+            "Database filename: " + file.getFileName() + "\n" +
+            "Database path: " + file.getFilePath() + "\n" +
+            "Upload folder: " + uploadDir
+    );
+}
 
         // ==========================================
         // 3. CREATE UPLOAD DIRECTORY
