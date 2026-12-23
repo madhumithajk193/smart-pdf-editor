@@ -1,7 +1,8 @@
 
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:8080/api/pdfs";
+const API_BASE_URL =
+    "https://smart-pdf-editor-backend.onrender.com/api/pdfs";
 
 export default function SearchPdf({ pdfList = [] }) {
 
