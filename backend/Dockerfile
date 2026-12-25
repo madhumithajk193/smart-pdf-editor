@@ -12,6 +12,16 @@ FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
+# Install Tesseract OCR and English language data
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    tesseract-ocr \
+    tesseract-ocr-eng && \
+    rm -rf /var/lib/apt/lists/*
+
+# Configure Tesseract language data
+ENV TESSDATA_PATH=/usr/share/tesseract-ocr/5/tessdata
+
 COPY --from=build /app/target/*.jar app.jar
 
 EXPOSE 8080
