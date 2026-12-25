@@ -94,10 +94,10 @@ public class PdfOcrService {
                      pageIndex++) {
 
                     BufferedImage image = renderer.renderImageWithDPI(
-                            pageIndex,
-                            300,
-                            ImageType.RGB
-                    );
+        pageIndex,
+        120,
+        ImageType.RGB
+);
 
                     String text = tesseract.doOCR(image);
                     String extractedText = text == null ? "" : text.trim();
