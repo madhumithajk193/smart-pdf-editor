@@ -1,3 +1,4 @@
+
 package com.smartpdf.backend.service;
 
 import net.sourceforge.tess4j.Tesseract;
@@ -8,10 +9,11 @@ import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.springframework.stereotype.Service;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,165 +22,105 @@ import java.util.Map;
 @Service
 public class PdfOcrService {
 
-    /*
-     * IMPORTANT:
-     * This must point to the same uploads directory used by
-     * your PDF upload endpoint.
-     */
-    private static final String UPLOAD_DIR =
-            "C:\\Users\\acer\\Downloads\\backend\\uploads";
+    private final BackblazeStorageService storageService;
+
+    public PdfOcrService(BackblazeStorageService storageService) {
+        this.storageService = storageService;
+    }
 
     public List<Map<String, Object>> performOcr(
             String pdfPath,
             String language
     ) throws IOException, TesseractException {
 
-        System.out.println("=================================");
-        System.out.println("PDF OCR STARTED");
-        System.out.println("PDF Path : " + pdfPath);
-        System.out.println("Language : " + language);
-        System.out.println("=================================");
-
-        /*
-         * Step 1:
-         * Check the path stored in the database.
-         */
-        File pdfFile = new File(pdfPath);
-
-        /*
-         * Step 2:
-         * If the database contains only a filename or an old path,
-         * try to find the actual file inside uploads/.
-         */
-        if (!pdfFile.exists() || !pdfFile.isFile()) {
-
-            String fileName = pdfFile.getName();
-
-            File uploadFile = new File(
-                    UPLOAD_DIR,
-                    fileName
-            );
-
-            System.out.println("Original path does not exist.");
-            System.out.println("Trying uploads directory:");
-            System.out.println(uploadFile.getAbsolutePath());
-
-            if (uploadFile.exists() && uploadFile.isFile()) {
-                pdfFile = uploadFile;
-            } else {
-                throw new IOException(
-                        "PDF file not found.\n" +
-                                "Database path: " + pdfPath + "\n" +
-                                "Tried path: " + uploadFile.getAbsolutePath()
-                );
-            }
+        if (pdfPath == null || pdfPath.isBlank()) {
+            throw new IOException("PDF path is missing.");
         }
 
-        System.out.println("Actual PDF file:");
-        System.out.println(pdfFile.getAbsolutePath());
-        System.out.println("File exists: " + pdfFile.exists());
-        System.out.println("File size: " + pdfFile.length());
-
-        /*
-         * Step 3:
-         * Validate language.
-         */
-        if (language == null || language.trim().isEmpty()) {
+        if (language == null || language.isBlank()) {
             language = "eng";
         }
 
-        /*
-         * Step 4:
-         * Configure Tesseract.
-         *
-         * IMPORTANT:
-         * Tesseract must be installed on Windows.
-         *
-         * Example:
-         * C:\Program Files\Tesseract-OCR\tessdata
-         */
-        Tesseract tesseract = new Tesseract();
+        Path actualPdfPath;
+        boolean downloadedFromB2 = false;
 
-        tesseract.setDatapath(
-                "C:\\Program Files\\Tesseract-OCR\\tessdata"
-        );
+        // Use a local file only if it really exists.
+        Path possibleLocalPath = Path.of(pdfPath);
 
-        tesseract.setLanguage(language);
-
-        /*
-         * Step 5:
-         * Open PDF using PDFBox 3.x.
-         *
-         * PDFBox 3 uses Loader.loadPDF().
-         */
-        try (PDDocument document = Loader.loadPDF(pdfFile)) {
-
-            int totalPages = document.getNumberOfPages();
-
-            System.out.println("Total Pages: " + totalPages);
-
-            PDFRenderer renderer = new PDFRenderer(document);
-
-            List<Map<String, Object>> results = new ArrayList<>();
-
-            /*
-             * Step 6:
-             * Render each PDF page to an image.
-             */
-            for (int pageIndex = 0; pageIndex < totalPages; pageIndex++) {
-
-                System.out.println(
-                        "OCR processing page " +
-                                (pageIndex + 1) +
-                                "/" +
-                                totalPages
-                );
-
-                BufferedImage image =
-                        renderer.renderImageWithDPI(
-                                pageIndex,
-                                300,
-                                ImageType.RGB
-                        );
-
-                /*
-                 * Step 7:
-                 * Run Tesseract OCR.
-                 */
-                String text = tesseract.doOCR(image);
-
-                /*
-                 * Step 8:
-                 * Store page result.
-                 */
-                Map<String, Object> pageResult =
-                        new HashMap<>();
-
-                pageResult.put(
-                        "page",
-                        pageIndex + 1
-                );
-
-                pageResult.put(
-                        "text",
-                        text == null ? "" : text.trim()
-                );
-
-                results.add(pageResult);
-
-                System.out.println(
-                        "Page " +
-                                (pageIndex + 1) +
-                                " OCR completed."
+        if (Files.isRegularFile(possibleLocalPath)) {
+            actualPdfPath = possibleLocalPath;
+        } else {
+            // B2 object keys should be relative paths.
+            if (possibleLocalPath.isAbsolute()) {
+                throw new IOException(
+                        "Local PDF path is unavailable on the server: "
+                                + pdfPath
+                                + ". The PDF must be uploaded to Backblaze B2."
                 );
             }
 
-            System.out.println("=================================");
-            System.out.println("PDF OCR COMPLETED");
-            System.out.println("Pages processed: " + totalPages);
-            System.out.println("=================================");
-
-            return results;
+            actualPdfPath = storageService.downloadFile(pdfPath);
+            downloadedFromB2 = true;
         }
 
-    }}
+        try {
+            System.out.println("OCR PDF: " + actualPdfPath);
+            System.out.println("PDF size: " + Files.size(actualPdfPath));
+
+            if (Files.size(actualPdfPath) == 0) {
+                throw new IOException("Downloaded PDF is empty.");
+            }
+
+            String tessdataPath = System.getenv("TESSDATA_PATH");
+
+            if (tessdataPath == null || tessdataPath.isBlank()) {
+                throw new IOException(
+                        "TESSDATA_PATH environment variable is not configured."
+                );
+            }
+
+            Tesseract tesseract = new Tesseract();
+            tesseract.setDatapath(tessdataPath);
+            tesseract.setLanguage(language);
+
+            List<Map<String, Object>> results = new ArrayList<>();
+
+            try (PDDocument document = Loader.loadPDF(actualPdfPath.toFile())) {
+
+                PDFRenderer renderer = new PDFRenderer(document);
+
+                for (int pageIndex = 0;
+                     pageIndex < document.getNumberOfPages();
+                     pageIndex++) {
+
+                    BufferedImage image = renderer.renderImageWithDPI(
+                            pageIndex,
+                            300,
+                            ImageType.RGB
+                    );
+
+                    String text = tesseract.doOCR(image);
+                    String extractedText = text == null ? "" : text.trim();
+
+                    Map<String, Object> pageResult = new HashMap<>();
+                    pageResult.put("page", pageIndex + 1);
+                    pageResult.put("text", extractedText);
+                    pageResult.put("characterCount", extractedText.length());
+
+                    results.add(pageResult);
+
+                    System.out.println(
+                            "OCR completed for page " + (pageIndex + 1)
+                    );
+                }
+            }
+
+            return results;
+
+        } finally {
+            if (downloadedFromB2) {
+                Files.deleteIfExists(actualPdfPath);
+            }
+        }
+    }
+}
