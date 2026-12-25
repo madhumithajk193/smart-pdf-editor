@@ -99,7 +99,13 @@ public class PdfOcrService {
         ImageType.RGB
 );
 
-                    String text = tesseract.doOCR(image);
+                    String text;
+
+try {
+    text = tesseract.doOCR(image);
+} finally {
+    image.flush();
+}
                     String extractedText = text == null ? "" : text.trim();
 
                     Map<String, Object> pageResult = new HashMap<>();
