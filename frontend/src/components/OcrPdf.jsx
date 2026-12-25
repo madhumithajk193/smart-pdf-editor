@@ -46,7 +46,7 @@ function OcrPdf({ pdfList }) {
 
             const response =
                 await fetch(
-                    `http://localhost:8080/api/pdfs/ocr/${selectedPdf}?language=${language}`,
+                   `https://smart-pdf-editor-backend.onrender.com/api/pdfs/ocr/${selectedPdf}?language=${language}`,
                     {
                         method: "POST"
                     }
