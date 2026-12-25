@@ -1,25 +1,17 @@
+
 import { useState } from "react";
 
-function OcrPdf({ pdfList }) {
+const API_BASE_URL =
+    "https://smart-pdf-editor-backend.onrender.com/api/pdfs";
 
-    const [selectedPdf, setSelectedPdf] =
-        useState("");
+function OcrPdf({ pdfList = [] }) {
 
-    const [language, setLanguage] =
-        useState("eng");
-
-    const [results, setResults] =
-        useState([]);
-
-    const [loading, setLoading] =
-        useState(false);
-
-    const [error, setError] =
-        useState("");
-
-    const [completed, setCompleted] =
-        useState(false);
-
+    const [selectedPdf, setSelectedPdf] = useState("");
+    const [language, setLanguage] = useState("eng");
+    const [results, setResults] = useState([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
+    const [completed, setCompleted] = useState(false);
 
     // =====================================================
     // OCR PDF
@@ -32,11 +24,7 @@ function OcrPdf({ pdfList }) {
         setCompleted(false);
 
         if (!selectedPdf) {
-
-            setError(
-                "Please select a PDF first."
-            );
-
+            setError("Please select a PDF first.");
             return;
         }
 
@@ -44,221 +32,189 @@ function OcrPdf({ pdfList }) {
 
         try {
 
-            const response =
-                await fetch(
-                   `https://smart-pdf-editor-backend.onrender.com/api/pdfs/ocr/${selectedPdf}?language=${language}`,
-                    {
-                        method: "POST"
-                    }
-                );
+            const response = await fetch(
+                `${API_BASE_URL}/ocr/${selectedPdf}?language=${encodeURIComponent(language)}`,
+                {
+                    method: "POST",
+                    credentials: "include"
+                }
+            );
 
-            const data =
-                await response.json();
+            const responseText = await response.text();
+
+            let data;
+
+            try {
+                data = JSON.parse(responseText);
+            } catch {
+                data = responseText;
+            }
 
             if (!response.ok) {
-
                 throw new Error(
                     typeof data === "string"
                         ? data
-                        : "OCR failed"
+                        : data.message || "OCR failed"
+                );
+            }
+
+            if (!Array.isArray(data)) {
+                throw new Error(
+                    "The server returned an invalid OCR response."
                 );
             }
 
             setResults(data);
-
             setCompleted(true);
 
         } catch (err) {
 
-            console.error(
-                "OCR Error:",
-                err
-            );
+            console.error("OCR Error:", err);
 
             setError(
-                err.message ||
-                "OCR failed"
+                err.message || "OCR failed. Please try again."
             );
 
         } finally {
 
             setLoading(false);
+
         }
     };
 
-
     // =====================================================
-    // Get Complete Text
+    // GET COMPLETE TEXT
     // =====================================================
 
     const getFullText = () => {
 
         return results
-            .map(
-                page =>
-                    `===== PAGE ${page.page} =====\n\n${page.text}`
+            .map(page =>
+                `===== PAGE ${page.page} =====\n\n${page.text || ""}`
             )
             .join("\n\n");
     };
 
-
     // =====================================================
-    // Copy Text
+    // COPY TEXT
     // =====================================================
 
     const copyText = async () => {
 
-        const text =
-            getFullText();
+        const text = getFullText();
 
-        if (!text) {
-            return;
-        }
+        if (!text) return;
 
         try {
 
-            await navigator.clipboard.writeText(
-                text
-            );
+            await navigator.clipboard.writeText(text);
 
-            alert(
-                "OCR text copied successfully."
-            );
+            alert("OCR text copied successfully.");
 
-        } catch (error) {
+        } catch (err) {
 
-            console.error(
-                "Copy failed:",
-                error
-            );
+            console.error("Copy failed:", err);
+
+            setError("Unable to copy text. Please try again.");
 
         }
     };
 
-
     // =====================================================
-    // Download Text
+    // DOWNLOAD TEXT
     // =====================================================
 
     const downloadText = () => {
 
-        const text =
-            getFullText();
+        const text = getFullText();
 
-        if (!text) {
-            return;
-        }
+        if (!text) return;
 
-        const blob =
-            new Blob(
-                [text],
-                {
-                    type: "text/plain"
-                }
-            );
+        const blob = new Blob(
+            [text],
+            { type: "text/plain;charset=utf-8" }
+        );
 
-        const url =
-            URL.createObjectURL(blob);
+        const url = URL.createObjectURL(blob);
 
-        const link =
-            document.createElement("a");
+        const link = document.createElement("a");
 
         link.href = url;
-
-        link.download =
-            "ocr-result.txt";
+        link.download = "ocr-result.txt";
 
         document.body.appendChild(link);
-
         link.click();
-
         document.body.removeChild(link);
 
         URL.revokeObjectURL(url);
     };
 
+    // =====================================================
+    // UI
+    // =====================================================
 
     return (
 
         <div className="toolContainer">
 
-            {/* =================================================
-                HEADER
-            ================================================= */}
-
             <div className="toolHeader">
 
                 <div>
 
-                    <h2>
-                        🔍 OCR PDF
-                    </h2>
+                    <h2>🔍 OCR PDF</h2>
 
                     <p>
-                        Extract text from scanned
-                        and image-based PDF documents.
+                        Extract text from scanned and
+                        image-based PDF documents.
                     </p>
 
                 </div>
 
             </div>
 
-
-            {/* =================================================
-                FORM
-            ================================================= */}
-
             <div className="toolCard">
 
                 <div className="formGroup">
 
-                    <label>
-                        Select PDF
-                    </label>
+                    <label>Select PDF</label>
 
                     <select
                         value={selectedPdf}
                         onChange={(e) =>
-                            setSelectedPdf(
-                                e.target.value
-                            )
+                            setSelectedPdf(e.target.value)
                         }
+                        disabled={loading}
                     >
 
                         <option value="">
                             -- Select PDF --
                         </option>
 
-                        {pdfList &&
-                            pdfList.map((pdf) => (
+                        {pdfList.map((pdf) => (
 
-                                <option
-                                    key={pdf.id}
-                                    value={pdf.id}
-                                >
-                                    {pdf.fileName}
-                                </option>
+                            <option
+                                key={pdf.id}
+                                value={pdf.id}
+                            >
+                                {pdf.fileName}
+                            </option>
 
-                            ))}
+                        ))}
 
                     </select>
 
                 </div>
 
-
                 <div className="formGroup">
 
-                    <label>
-                        OCR Language
-                    </label>
+                    <label>OCR Language</label>
 
                     <select
                         value={language}
                         onChange={(e) =>
-                            setLanguage(
-                                e.target.value
-                            )
+                            setLanguage(e.target.value)
                         }
+                        disabled={loading}
                     >
 
                         <option value="eng">
@@ -269,11 +225,10 @@ function OcrPdf({ pdfList }) {
 
                 </div>
 
-
                 <button
                     className="primaryButton"
                     onClick={handleOcr}
-                    disabled={loading}
+                    disabled={loading || !selectedPdf}
                 >
 
                     {loading
@@ -284,10 +239,7 @@ function OcrPdf({ pdfList }) {
 
             </div>
 
-
-            {/* =================================================
-                ERROR
-            ================================================= */}
+            {/* ERROR */}
 
             {error && (
 
@@ -299,10 +251,7 @@ function OcrPdf({ pdfList }) {
 
             )}
 
-
-            {/* =================================================
-                SUCCESS
-            ================================================= */}
+            {/* SUCCESS */}
 
             {completed && (
 
@@ -312,17 +261,13 @@ function OcrPdf({ pdfList }) {
 
                     <br />
 
-                    {results.length} page(s)
-                    processed.
+                    {results.length} page(s) processed.
 
                 </div>
 
             )}
 
-
-            {/* =================================================
-                RESULT ACTIONS
-            ================================================= */}
+            {/* RESULT ACTIONS */}
 
             {results.length > 0 && (
 
@@ -346,19 +291,13 @@ function OcrPdf({ pdfList }) {
 
             )}
 
-
-            {/* =================================================
-                OCR RESULTS
-            ================================================= */}
+            {/* OCR RESULTS */}
 
             {results.length > 0 && (
 
                 <div className="ocrResults">
 
-                    <h3>
-                        📄 OCR Results
-                    </h3>
-
+                    <h3>📄 OCR Results</h3>
 
                     {results.map((page) => (
 
@@ -374,17 +313,16 @@ function OcrPdf({ pdfList }) {
                                 </strong>
 
                                 <span>
-                                    {page.characterCount}
-                                    {" "}
-                                    characters
+                                    {page.characterCount ??
+                                        (page.text || "").length}
+                                    {" "}characters
                                 </span>
 
                             </div>
 
-
                             <textarea
                                 className="ocrText"
-                                value={page.text}
+                                value={page.text || ""}
                                 readOnly
                             />
 
@@ -397,6 +335,7 @@ function OcrPdf({ pdfList }) {
             )}
 
         </div>
+
     );
 }
 
