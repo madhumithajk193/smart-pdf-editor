@@ -2,10 +2,9 @@
 package com.smartpdf.backend.controller;
 
 import com.smartpdf.backend.service.PdfPrintService;
-import com.smartpdf.backend.filter.GuestIdentityFilter;
+import com.smartpdf.backend.security.GuestIdentityFilter;
 
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.InputStreamResource;
@@ -58,10 +57,10 @@ public class PdfPrintController {
 
     @GetMapping("/{pdfId}")
     public ResponseEntity<?> getPdfForPrinting(
-            @PathVariable Long pdfId,
-            HttpServletResponse response) {
+            @PathVariable Long pdfId) {
 
         Path pdfPath = null;
+        InputStream inputStream = null;
         boolean temporaryFile = false;
 
         try {
@@ -73,41 +72,31 @@ public class PdfPrintController {
                     guestId
             );
 
-            temporaryFile =
-                    !Files.isSameFile(
-                            pdfPath,
-                            Path.of(pdfPath.toUri())
-                    ) ? true : false;
+            temporaryFile = pdfPath.getFileName()
+                    .toString()
+                    .startsWith("smartpdf-");
 
-            // Determine whether this is a temporary download.
-            // Backblaze downloads use the smartpdf- prefix.
-            temporaryFile =
-                    pdfPath.getFileName()
-                            .toString()
-                            .startsWith("smartpdf-");
+            inputStream = Files.newInputStream(pdfPath);
 
-            InputStream inputStream =
-                    Files.newInputStream(pdfPath);
-
+            InputStream finalInputStream = inputStream;
             Path finalPdfPath = pdfPath;
             boolean deleteAfterResponse = temporaryFile;
 
             InputStreamResource resource =
-                    new InputStreamResource(inputStream) {
-
-                @Override
-                public void close() throws java.io.IOException {
-                    try {
-                        super.close();
-                    } finally {
-                        if (deleteAfterResponse) {
-                            pdfPrintService.deleteTemporaryFile(
-                                    finalPdfPath
-                            );
+                    new InputStreamResource(finalInputStream) {
+                        @Override
+                        public void close() throws java.io.IOException {
+                            try {
+                                super.getInputStream().close();
+                            } finally {
+                                if (deleteAfterResponse) {
+                                    pdfPrintService.deleteTemporaryFile(
+                                            finalPdfPath
+                                    );
+                                }
+                            }
                         }
-                    }
-                }
-            };
+                    };
 
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_PDF)
@@ -119,11 +108,22 @@ public class PdfPrintController {
 
         } catch (RuntimeException e) {
 
+            if (temporaryFile && pdfPath != null) {
+                pdfPrintService.deleteTemporaryFile(pdfPath);
+            }
+
             return ResponseEntity.notFound().build();
 
         } catch (Exception e) {
 
             e.printStackTrace();
+
+            if (inputStream != null) {
+                try {
+                    inputStream.close();
+                } catch (Exception ignored) {
+                }
+            }
 
             if (temporaryFile && pdfPath != null) {
                 pdfPrintService.deleteTemporaryFile(pdfPath);
