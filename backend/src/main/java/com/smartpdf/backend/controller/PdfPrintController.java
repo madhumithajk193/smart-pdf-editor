@@ -35,12 +35,11 @@ public class PdfPrintController {
 
         if (attributes == null) {
             throw new IllegalStateException(
-                    "Request context is unavailable"
+                    "Request context unavailable"
             );
         }
 
-        HttpServletRequest request =
-                attributes.getRequest();
+        HttpServletRequest request = attributes.getRequest();
 
         String guestId = (String) request.getAttribute(
                 GuestIdentityFilter.GUEST_ID_ATTRIBUTE
@@ -59,44 +58,21 @@ public class PdfPrintController {
     public ResponseEntity<?> getPdfForPrinting(
             @PathVariable Long pdfId) {
 
-        Path pdfPath = null;
-        InputStream inputStream = null;
-        boolean temporaryFile = false;
-
         try {
 
             String guestId = getCurrentGuestId();
 
-            pdfPath = pdfPrintService.getPdfForPrinting(
-                    pdfId,
-                    guestId
-            );
+            Path pdfPath =
+                    pdfPrintService.getPdfForPrinting(
+                            pdfId,
+                            guestId
+                    );
 
-            temporaryFile = pdfPath.getFileName()
-                    .toString()
-                    .startsWith("smartpdf-");
-
-            inputStream = Files.newInputStream(pdfPath);
-
-            InputStream finalInputStream = inputStream;
-            Path finalPdfPath = pdfPath;
-            boolean deleteAfterResponse = temporaryFile;
+            InputStream inputStream =
+                    Files.newInputStream(pdfPath);
 
             InputStreamResource resource =
-                    new InputStreamResource(finalInputStream) {
-                        @Override
-                        public void close() throws java.io.IOException {
-                            try {
-                                super.getInputStream().close();
-                            } finally {
-                                if (deleteAfterResponse) {
-                                    pdfPrintService.deleteTemporaryFile(
-                                            finalPdfPath
-                                    );
-                                }
-                            }
-                        }
-                    };
+                    new InputStreamResource(inputStream);
 
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_PDF)
@@ -108,26 +84,11 @@ public class PdfPrintController {
 
         } catch (RuntimeException e) {
 
-            if (temporaryFile && pdfPath != null) {
-                pdfPrintService.deleteTemporaryFile(pdfPath);
-            }
-
             return ResponseEntity.notFound().build();
 
         } catch (Exception e) {
 
             e.printStackTrace();
-
-            if (inputStream != null) {
-                try {
-                    inputStream.close();
-                } catch (Exception ignored) {
-                }
-            }
-
-            if (temporaryFile && pdfPath != null) {
-                pdfPrintService.deleteTemporaryFile(pdfPath);
-            }
 
             return ResponseEntity.internalServerError().build();
         }
