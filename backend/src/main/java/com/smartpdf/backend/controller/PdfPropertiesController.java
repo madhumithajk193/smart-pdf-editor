@@ -16,12 +16,7 @@ import java.util.Map;
 @RequestMapping("/api/pdf-properties")
 @CrossOrigin(origins = "*")
         
- @RestController
-@RequestMapping("/api/pdf-properties")
-@CrossOrigin(
-        origins = "https://smartpdf-editor-frontend.onrender.com",
-        allowCredentials = "true"
-)
+ 
 public class PdfPropertiesController {
 
     @Autowired
